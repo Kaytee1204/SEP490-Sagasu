@@ -20,7 +20,6 @@ const names = {
   claim_type: "Nơi xử lý",
   submission_channel: "Kênh tiếp nhận",
   close_reason: "Lý do đóng",
-  receipt_code: "Mã phiếu",
   source: "Nguồn tiếp nhận",
   condition_at_receipt: "Tình trạng khi nhận",
   recorded_at: "Thời điểm ghi nhận",

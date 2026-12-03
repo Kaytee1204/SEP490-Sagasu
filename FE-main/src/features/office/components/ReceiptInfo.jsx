@@ -5,7 +5,7 @@ export default function ReceiptInfo({ receipt }) {
   return (
     receipt && (
       <section className="of-panel">
-        <h2>Hồ sơ tiếp nhận · {receipt.code}</h2>
+        <h2>Hồ sơ tiếp nhận</h2>
         <dl className="of-facts">
           <div>
             <dt>Vị trí lưu giữ</dt>

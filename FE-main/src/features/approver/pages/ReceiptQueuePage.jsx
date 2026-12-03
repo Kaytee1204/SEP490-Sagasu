@@ -126,7 +126,7 @@ export default function ReceiptQueuePage() {
               onChange={(e) => data.change('keyword', e.target.value)}
               maxLength={200}
               aria-label="Tìm hồ sơ tiếp nhận"
-              placeholder="Tìm tên đồ vật, mã hồ sơ hoặc địa điểm…"
+              placeholder="Tìm tên đồ vật hoặc địa điểm…"
             />
           </label>
 
@@ -308,9 +308,6 @@ export default function ReceiptQueuePage() {
                         {receipt.title}
                       </Link>
                       <div className="sw-item-sub">
-                        <span className="sw-code-tag">
-                          {receipt.receiptCode || `#${receipt.id}`}
-                        </span>
                         <span>{receipt.categoryName}</span>
                       </div>
                     </div>

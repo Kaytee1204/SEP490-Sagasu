@@ -27,7 +27,7 @@ export default function OfficeHandoverEvidence({ data }) {
     <h2>Đối chiếu tiếp nhận và bàn giao</h2>
     <p className="rr-muted">Yêu cầu nhận đồ #{data.report.claim_id}{stored === snapshot && " · Dữ liệu lưu khi gửi báo cáo"}</p>
     <div className="rr-office-evidence">
-      <AssetRecord icon={ArrowDownToLine} title="Tiếp nhận tại văn phòng" code={receipt.receipt_code}
+      <AssetRecord icon={ArrowDownToLine} title="Tiếp nhận tại văn phòng"
         facts={[["Tài sản và phụ kiện", receipt.item_summary], ["Tình trạng khi tiếp nhận", receipt.condition_at_receipt],
           ["Nhân viên tiếp nhận", receipt.received_by], ["Thời điểm tiếp nhận", receipt.received_at && date(receipt.received_at)],
           ["Vị trí lưu kho", receipt.storage_location]]} images={intakeImages} imageTitle="Ảnh khi tiếp nhận" />

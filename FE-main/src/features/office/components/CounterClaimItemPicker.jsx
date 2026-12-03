@@ -17,7 +17,6 @@ function ItemPreview({ item }) {
       <span className="of-counter-claim-ready">Đang nhận yêu cầu</span>
       <h3>{item.title}</h3>
       <dl className="of-facts">
-        <div><dt>Mã phiếu tiếp nhận</dt><dd>{item.code}</dd></div>
         <div><dt>Bài đăng</dt><dd>#{item.postId} · {item.category}</dd></div>
         <div><dt>Địa điểm nhặt được</dt><dd>{item.foundLocation || "—"}</dd></div>
         <div><dt>Thời điểm nhặt được</dt><dd>{date(item.foundAt)}</dd></div>
@@ -48,21 +47,21 @@ export default function CounterClaimItemPicker({ selected, postId, onSelect, dis
 
   return <div className="of-counter-claim-picker">
     <SearchBox value={query} onChange={setQuery} disabled={disabled}
-      placeholder="Tìm tên đồ vật hoặc mã phiếu tiếp nhận…" />
+      placeholder="Tìm tên đồ vật…" />
     {typed.length < 2 && <p className="of-muted">
-      {selected.data ? "Để chọn món khác, nhập tên đồ vật hoặc mã phiếu." : "Nhập ít nhất 2 ký tự để tìm tài sản còn nhận yêu cầu."}
+      {selected.data ? "Để chọn món khác, nhập tên đồ vật." : "Nhập ít nhất 2 ký tự để tìm tài sản còn nhận yêu cầu."}
     </p>}
     {typed.length >= 2 && (typed !== keyword ? (
       <p className="of-muted" role="status">Đang tìm tài sản…</p>
     ) : <LoadState state={matches}>
       {matches.data?.length === 0 && <p className="of-muted" role="status">
-        Không tìm thấy tài sản còn nhận yêu cầu. Vui lòng kiểm tra tên đồ vật hoặc mã phiếu.
+        Không tìm thấy tài sản còn nhận yêu cầu. Vui lòng kiểm tra tên đồ vật.
       </p>}
       {!!matches.data?.length && <ul className="of-counter-claim-results" aria-label="Tài sản phù hợp">
         {matches.data.map(item => <li key={item.postId}>
           <button type="button" className="of-button" disabled={disabled}
             onClick={() => { onSelect(item.postId); setQuery(""); }}>
-            <span><strong>{item.title}</strong><small>Mã phiếu {item.code} · Bài #{item.postId}</small></span>
+            <span><strong>{item.title}</strong><small>Bài #{item.postId}</small></span>
             <Plus size={16} aria-hidden="true" />
           </button>
         </li>)}

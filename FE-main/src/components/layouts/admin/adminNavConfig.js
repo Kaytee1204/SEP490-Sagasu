@@ -70,14 +70,6 @@ export const ADMIN_NAV_SECTIONS = [
         roles: ['MANAGER'],
       },
       {
-        label: 'Theo dõi chuyển giao',
-        path: '/admin/transfers',
-        icon: Package,
-        badgeKey: 'pendingTransfers',
-        badgeTone: 'warning',
-        roles: ['MANAGER'],
-      },
-      {
         label: 'Quản lý bài đăng',
         path: '/admin/items',
         icon: Package,

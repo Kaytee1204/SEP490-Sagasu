@@ -192,8 +192,6 @@ function AppRoutes() {
         <Route path="items/:id" element={<ProtectedRoute managerOnly><StaffPostDetail /></ProtectedRoute>} />
         <Route path="storage" element={<ProtectedRoute managerOnly><StoragePage /></ProtectedRoute>} />
         <Route path="storage/locations" element={<ProtectedRoute managerOnly><StorageLocationsPage /></ProtectedRoute>} />
-        <Route path="transfers" element={<ProtectedRoute managerOnly><OfficeTransfers /></ProtectedRoute>} />
-        <Route path="transfers/:id" element={<ProtectedRoute managerOnly><OfficeTransferDetailPage /></ProtectedRoute>} />
         <Route path="reports" element={<ProtectedRoute managerOnly><AdminReportsPage /></ProtectedRoute>} />
         <Route path="reports/vi-pham" element={<ProtectedRoute managerOnly><AdminReportsPage kind="GENERAL" /></ProtectedRoute>} />
         <Route path="reports/su-co-ban-giao" element={<ProtectedRoute managerOnly><AdminReportsPage kind="HANDOVER_ISSUE" /></ProtectedRoute>} />
