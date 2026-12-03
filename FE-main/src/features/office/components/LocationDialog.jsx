@@ -13,6 +13,7 @@ export default function LocationDialog({
     code: initial.code || "",
     name: initial.name || "",
     parentId: initial.parentId || "",
+    capacity: initial.maxSlots ?? initial.capacity ?? 100,
     active: initial.active ?? true,
   });
   const [busy, setBusy] = useState(false);
@@ -40,6 +41,7 @@ export default function LocationDialog({
         code: form.code.trim(),
         name: form.name.trim(),
         parentId: form.parentId ? Number(form.parentId) : null,
+        capacity: Number(form.capacity),
       });
       onDone();
     } catch (err) {
@@ -95,6 +97,20 @@ export default function LocationDialog({
                 </option>
               ))}
           </select>
+        </label>
+        <label>
+          Số lượng chứa tối đa *
+          <input
+            type="number"
+            required
+            min={Math.max(1, Number(initial.usedSlots ?? 1))}
+            max={10000}
+            step={1}
+            value={form.capacity}
+            disabled={busy}
+            onChange={(e) => change("capacity", e.target.value)}
+            placeholder="Nhập số lượng tài sản tối đa"
+          />
         </label>
         <label className="of-checkbox">
           <input

@@ -98,14 +98,20 @@ public class OfficeManagementService {
         Account author = p.getCreatedBy();
         Account owner = p.getAccount();
         ItemReceipt receipt = detail ? receipts.findByPostId(p.getId()).orElse(null) : null;
+        var limitedImages = p.getImages().stream().limit(detail?5:1).toList();
+        var originalImages = detail ? limitedImages.stream()
+            .map(i -> i.getOriginalStorageKey() == null || i.getOriginalStorageKey().isBlank()
+                ? null : storage.readUrl(i.getOriginalStorageKey(), null))
+            .toList() : List.<String>of();
         return new PostView(p.getId(),p.getTitle(),detail?p.getDescription():null,p.getPostType(),p.getStatus(),
             p.getModerationStatus(),p.getCustodyMode(),p.getCategory().getName(),person(author),
             author==null?null:author.getEmail(),p.getLocationText(),p.getCreatedAt(),p.getUpdatedAt(),
             detail?p.getModerationNote():null,person(p.getModeratedBy()),p.getModeratedAt(),
-            p.getImages().stream().limit(detail?5:1).map(i->storage.readUrl(i.getStorageKey(),i.getImageUrl())).toList(),
+            limitedImages.stream().map(i->storage.readUrl(i.getStorageKey(),i.getImageUrl())).toList(),
             receipt==null?null:receiptView(receipt),
             author==null?null:author.getId(),person(owner),owner==null?null:owner.getId(),
-            detail?clean(p.getPrivateIdentifiers()):null,receipt==null?null:clean(receipt.getPrivateIdentifiers()));
+            detail?clean(p.getPrivateIdentifiers()):null,receipt==null?null:clean(receipt.getPrivateIdentifiers()),
+            originalImages);
     }
     public ReceiptView receiptView(ItemReceipt r) {
         return new ReceiptView(r.getId(),r.getReceiptCode(),r.getPostId(),r.getTitle(),r.getStatus(),r.getConditionAtReceipt(),
@@ -129,9 +135,16 @@ public class OfficeManagementService {
     @Transactional(readOnly=true)
     public List<LocationView> locations(CustomUserDetails user) {
         access.require(user,APPROVER,MANAGER);
-        return locations.findAll(Sort.by("code")).stream().map(this::locationView).toList();
+        Map<Long, Long> usedByLoc = receipts.countInStorageByLocation().stream()
+                .collect(java.util.stream.Collectors.toMap(ItemReceiptRepository.LocationOccupancy::getLocationId,
+                        ItemReceiptRepository.LocationOccupancy::getUsedSlots));
+        return locations.findAll(Sort.by("code")).stream().map(l -> locationView(l, usedByLoc.getOrDefault(l.getId(), 0L))).toList();
     }
-    private LocationView locationView(StorageLocation l) { return new LocationView(l.getId(),l.getCode(),l.getName(),l.getParentId(),l.isActive()); }
+    private LocationView locationView(StorageLocation l, long usedSlots) {
+        int maxSlots = l.getMaxSlots();
+        return new LocationView(l.getId(), l.getCode(), l.getName(), l.getParentId(), l.isActive(),
+                usedSlots, maxSlots, usedSlots >= maxSlots);
+    }
     @Transactional
     public LocationView saveLocation(Long id,LocationInput request,CustomUserDetails user) {
         access.require(user,MANAGER);
@@ -150,9 +163,18 @@ public class OfficeManagementService {
             if(all.stream().anyMatch(l->!l.getId().equals(id)&&subtree.contains(l.getId())&&l.isActive()))
                 throw bad("Hãy ngừng sử dụng các vị trí con trước.");
         }
-        if(current==null) current=StorageLocation.create(code,request.name().strip(),request.parentId());
-        current.update(code,request.name().strip(),request.parentId(),request.active());
-        return locationView(locations.saveAndFlush(current));
+        int targetCapacity = request.capacity() != null
+                ? request.capacity()
+                : (current != null ? current.getMaxSlots() : 100);
+        if (targetCapacity < 1) throw bad("Số lượng chứa của kho phải từ 1 trở lên.");
+        long currentUsed = (id == null) ? 0L : receipts.countByStorageLocation_IdAndStatus(id, "IN_STORAGE");
+        if (targetCapacity < currentUsed) {
+            throw bad("Kho hiện đang lưu " + currentUsed + " tài sản. Số lượng chứa tối đa không được nhỏ hơn " + currentUsed + ".");
+        }
+        if(current==null) current=StorageLocation.create(code,request.name().strip(),request.parentId(),targetCapacity);
+        current.update(code,request.name().strip(),request.parentId(),request.active(),targetCapacity);
+        StorageLocation saved = locations.saveAndFlush(current);
+        return locationView(saved, currentUsed);
     }
     static Set<Long> descendants(Long id,List<StorageLocation> all) {
         Set<Long> ids=new HashSet<>(); ids.add(id);

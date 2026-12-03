@@ -145,7 +145,12 @@ export default function OfficeTransferContent({ id, mine, openSchedule, onClose,
             {postDraft && <IntakePostEditor post={transfer.currentPost} original={transfer.originalPost}
               draft={postDraft} setDraft={setPostDraft} files={publicImages} setFiles={setPublicImages}
               disabled={busy} onProcessing={setProcessingPublic} />}
-            <label>Vị trí lưu kho *<select required value={form.locationId} disabled={busy || locations.loading} onChange={(e) => change("locationId", e.target.value)}><option value="">Chọn vị trí</option>{(locations.data || []).filter((l) => l.active).map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}</select></label>
+            <label>Vị trí lưu kho *<select required value={form.locationId} disabled={busy || locations.loading} onChange={(e) => change("locationId", e.target.value)}><option value="">Chọn vị trí</option>{(locations.data || []).filter((l) => l.active).map((l) => {
+              const maxSlots = l.maxSlots ?? 100;
+              const usedSlots = l.usedSlots ?? 0;
+              const isFull = Boolean(l.full) || usedSlots >= maxSlots;
+              return <option key={l.id} value={l.id} disabled={isFull}>{l.code} · {l.name} ({usedSlots}/{maxSlots} bài){isFull ? " — Đã đầy" : ""}</option>;
+            })}</select></label>
             <Notice error>{locations.error}</Notice>
             <IntakeAssetFields items={form.items} condition={form.condition} onChange={change} disabled={busy} />
             {transfer.previousHandovers > 0 && <label>Đối chiếu việc giao lại đồ *<small>Đã có biên bản giao đồ trước đó. Ghi rõ người giao lại và tình trạng đồ thực tế.</small><textarea required maxLength={2000} value={form.reconciliationNote} disabled={busy} onChange={(e) => change("reconciliationNote", e.target.value)} /></label>}

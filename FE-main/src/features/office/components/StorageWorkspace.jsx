@@ -141,7 +141,7 @@ export default function StorageWorkspace({ locationsOnly = false }) {
                   maxLength={200}
                   value={filters.q}
                   onChange={(e) => change("q", e.target.value)}
-                  placeholder="Tìm tên đồ vật hoặc mã tiếp nhận…"
+                  placeholder="Tìm tên đồ vật…"
                   aria-label="Tìm đồ đang lưu kho"
                 />
               </label>
@@ -173,7 +173,8 @@ export default function StorageWorkspace({ locationsOnly = false }) {
                   {activeLocations.slice(0, 8).map((loc) => {
                     const key = String(loc.id);
                     const active = String(filters.locationId) === key;
-                    const count = shelfCounts[key];
+                    const count = typeof loc.usedSlots === "number" ? loc.usedSlots : shelfCounts[key];
+                    const max = loc.maxSlots ?? 100;
                     return (
                       <button
                         key={loc.id}
@@ -183,7 +184,7 @@ export default function StorageWorkspace({ locationsOnly = false }) {
                         className={active ? "is-active" : ""}
                       >
                         {loc.code}
-                        {typeof count === "number" ? ` (${count})` : ""}
+                        {typeof count === "number" ? ` (${count}/${max})` : ""}
                       </button>
                     );
                   })}
@@ -221,7 +222,6 @@ export default function StorageWorkspace({ locationsOnly = false }) {
                   >
                     <option value="NEWEST">Mới tiếp nhận</option>
                     <option value="OLDEST">Lưu kho lâu nhất</option>
-                    <option value="CODE">Theo mã tiếp nhận</option>
                   </select>
                 </div>
 
@@ -294,7 +294,7 @@ export default function StorageWorkspace({ locationsOnly = false }) {
 
                     <div className="sw-table-card">
                       <div className="sw-table-head sw-grid-storage" aria-hidden="true">
-                        <span>Đồ vật & Mã tiếp nhận</span>
+                        <span>Đồ vật</span>
                         <span>Tình trạng</span>
                         <span>Vị trí lưu kho</span>
                         <span>Thông tin tiếp nhận</span>
@@ -316,9 +316,6 @@ export default function StorageWorkspace({ locationsOnly = false }) {
                                 >
                                   {item.title}
                                 </Link>
-                                <div className="sw-item-sub">
-                                  {item.code && <span className="sw-code-tag">{item.code}</span>}
-                                </div>
                               </div>
                             </div>
 
@@ -424,36 +421,46 @@ export default function StorageWorkspace({ locationsOnly = false }) {
                       <tr>
                         <th>Vị trí</th>
                         <th>Thuộc vị trí</th>
+                        <th>Sức chứa (Slot)</th>
                         <th>Trạng thái</th>
                         <th>Thao tác</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {locations.data.map((l) => (
-                        <tr key={l.id}>
-                          <td data-label="Vị trí">
-                            <strong>{l.name}</strong>
-                            <small>{l.code}</small>
-                          </td>
-                          <td data-label="Thuộc vị trí">
-                            {locations.data.find((p) => p.id === l.parentId)?.name || "Vị trí gốc"}
-                          </td>
-                          <td data-label="Trạng thái">
-                            <Badge value={l.active ? "Đang sử dụng" : "Ngừng sử dụng"} />
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="sw-action-pill is-default"
-                              onClick={() => setEditing(l)}
-                              aria-label={`Chỉnh sửa ${l.name}`}
-                            >
-                              <Pencil size={14} />
-                              Sửa
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                      {locations.data.map((l) => {
+                        const usedSlots = l.usedSlots ?? 0;
+                        const maxSlots = l.maxSlots ?? 100;
+                        const isFull = Boolean(l.full) || usedSlots >= maxSlots;
+                        return (
+                          <tr key={l.id}>
+                            <td data-label="Vị trí">
+                              <strong>{l.name}</strong>
+                              <small>{l.code}</small>
+                            </td>
+                            <td data-label="Thuộc vị trí">
+                              {locations.data.find((p) => p.id === l.parentId)?.name || "Vị trí gốc"}
+                            </td>
+                            <td data-label="Sức chứa (Slot)">
+                              <strong>{usedSlots} / {maxSlots} slot</strong>
+                              <small>{isFull ? "Đã đầy (0 slot trống)" : `Còn trống ${Math.max(0, maxSlots - usedSlots)} slot`}</small>
+                            </td>
+                            <td data-label="Trạng thái">
+                              <Badge value={l.active ? "Đang sử dụng" : "Ngừng sử dụng"} />
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="sw-action-pill is-default"
+                                onClick={() => setEditing(l)}
+                                aria-label={`Chỉnh sửa ${l.name}`}
+                              >
+                                <Pencil size={14} />
+                                Sửa
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

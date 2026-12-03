@@ -114,6 +114,9 @@ public class OfficeTransferService {
         expireDueForPost(post);
         if (pending(postId)) return post;
         if (!post.canRequestOfficeHandover() || receipts.existsByPostId(postId)) throw bad("Bài đăng không còn đủ điều kiện chuyển giao.");
+        if (!hasAvailableOfficeStorageSlot()) {
+            throw bad("Tất cả kho lưu trữ của văn phòng hiện đã đầy (100/100 slot). Tạm thời chưa thể gửi yêu cầu chuyển giao mới.");
+        }
         Long transferId = jdbc.queryForObject("""
             insert into office_transfer(post_id,requested_by,original_post_title,original_post_description,
                 original_category_id,original_category_name)
@@ -129,10 +132,6 @@ public class OfficeTransferService {
             "Yêu cầu chuyển giao đồ cho văn phòng mới",
             actor.getFullName() + " vừa gửi yêu cầu bàn giao đồ vật \"" + post.getTitle() + "\" cho văn phòng lưu giữ.",
             "/approver/transfers",false);
-        notifications.notifyRoles(List.of(MANAGER),actor.getId(),"OFFICE_TRANSFER_REQUESTED",
-            "Yêu cầu chuyển giao đồ cho văn phòng mới",
-            actor.getFullName() + " vừa gửi yêu cầu bàn giao đồ vật \"" + post.getTitle() + "\" cho văn phòng lưu giữ.",
-            "/admin/transfers",false);
         return post;
     }
 
@@ -230,6 +229,11 @@ public class OfficeTransferService {
             StorageLocation location=locations.findById(Objects.requireNonNullElse(request.locationId(),-1L)).orElseThrow(()->bad("Chọn vị trí lưu kho."));
             em.refresh(location,LockModeType.PESSIMISTIC_WRITE);
             if(!location.isActive()) throw bad("Vị trí lưu kho đã ngừng sử dụng.");
+            long usedSlots = receipts.countByStorageLocation_IdAndStatus(location.getId(), "IN_STORAGE");
+            int maxSlots = location.getMaxSlots();
+            if (usedSlots >= maxSlots) {
+                throw bad("Vị trí lưu kho \"" + location.getName() + "\" đã đầy (" + usedSlots + "/" + maxSlots + " slot). Vui lòng chọn vị trí lưu kho khác.");
+            }
             ItemReceipt receipt=ItemReceipt.transferred("VP-"+UUID.randomUUID().toString().substring(0,18),actor,post,items,condition,location);
             updatePublishedPost(post,actor,request.postUpdate(),publicImages);
             attachReceiptEvidence(receipt,files);
@@ -359,6 +363,14 @@ public class OfficeTransferService {
     }
 
     private boolean pending(long postId) { return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from office_transfer where post_id=? and status='PENDING')",Boolean.class,postId)); }
+    private boolean hasAvailableOfficeStorageSlot() {
+        List<StorageLocation> activeLocs = locations.findByActiveTrueOrderByNameAsc();
+        if (activeLocs == null || activeLocs.isEmpty()) return true;
+        Map<Long, Long> usedByLoc = receipts.countInStorageByLocation().stream()
+                .collect(java.util.stream.Collectors.toMap(ItemReceiptRepository.LocationOccupancy::getLocationId,
+                        ItemReceiptRepository.LocationOccupancy::getUsedSlots));
+        return activeLocs.stream().anyMatch(l -> usedByLoc.getOrDefault(l.getId(), 0L) < l.getMaxSlots());
+    }
     private Map<String,Object> row(long id) { return jdbc.queryForList("select * from office_transfer where transfer_id=?",id).stream().findFirst().orElseThrow(()->bad("Không tìm thấy yêu cầu chuyển giao.")); }
     private Post lock(long id) { Post p=posts.findForClaimUpdate(id).orElseThrow(()->bad("Không tìm thấy bài đăng.")); em.refresh(p,LockModeType.PESSIMISTIC_WRITE);return p; }
     private long handoverCount(long postId) { return jdbc.queryForObject("select count(*) from p2p_handover h join claim c on c.claim_id=h.claim_id where c.post_id=?",Long.class,postId); }

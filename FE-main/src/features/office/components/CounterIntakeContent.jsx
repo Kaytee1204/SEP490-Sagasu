@@ -91,7 +91,12 @@ export default function CounterIntakeContent({ onClose, onDone }) {
             disabled={busy} onProcessing={setProcessingPublic} />}
           <button type="button" className="of-button" disabled={busy} onClick={() => guard(() => selectPost(null))}>Chọn bài khác</button>
           <Notice error>{error || locations.error}</Notice>
-          <label>Vị trí lưu kho *<select required disabled={busy || locations.loading} value={form.locationId} onChange={e => change("locationId", e.target.value)}><option value="">Chọn vị trí</option>{locations.data?.filter(l => l.active).map(l => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}</select></label>
+          <label>Vị trí lưu kho *<select required disabled={busy || locations.loading} value={form.locationId} onChange={e => change("locationId", e.target.value)}><option value="">Chọn vị trí</option>{locations.data?.filter(l => l.active).map(l => {
+            const maxSlots = l.maxSlots ?? 100;
+            const usedSlots = l.usedSlots ?? 0;
+            const isFull = Boolean(l.full) || usedSlots >= maxSlots;
+            return <option key={l.id} value={l.id} disabled={isFull}>{l.code} · {l.name} ({usedSlots}/{maxSlots} bài){isFull ? " — Đã đầy" : ""}</option>;
+          })}</select></label>
           <IntakeAssetFields items={form.items} condition={form.condition} onChange={change} disabled={busy} />
           {post.previousHandovers > 0 && <label>Đối chiếu lần giao đồ trước *<small>Bài đăng đã có biên bản giao đồ. Ghi rõ người giao lại và kết quả kiểm tra đồ thực tế.</small><textarea required maxLength={2000} disabled={busy} value={form.reconciliationNote} onChange={e => change("reconciliationNote", e.target.value)} /></label>}
           <IntakeEvidencePicker files={files} setFiles={setFiles} disabled={saving} onProcessing={setImagesProcessing} />

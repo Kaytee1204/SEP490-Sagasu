@@ -48,6 +48,11 @@ CREATE TABLE IF NOT EXISTS storage_location (
         CHECK (parent_location_id IS DISTINCT FROM storage_location_id)
 );
 
+ALTER TABLE storage_location ADD COLUMN IF NOT EXISTS capacity INTEGER DEFAULT 100;
+ALTER TABLE storage_location ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE storage_location ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+UPDATE storage_location SET capacity = 100 WHERE capacity IS NULL OR capacity <= 0;
+
 -- 3. BANG BIEN BAN TIEP NHAN TAI SAN (ITEM RECEIPT)
 CREATE TABLE IF NOT EXISTS item_receipt (
     item_receipt_id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

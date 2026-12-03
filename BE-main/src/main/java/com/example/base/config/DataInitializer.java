@@ -347,6 +347,12 @@ public class DataInitializer {
 
             execSafe(st, "ALTER TABLE post_image ALTER COLUMN sort_order SET DEFAULT 0");
             execSafe(st, "ALTER TABLE post_image ALTER COLUMN created_at SET DEFAULT now()");
+            execSafe(st, "ALTER TABLE post_image ADD COLUMN IF NOT EXISTS original_storage_key TEXT");
+
+            execSafe(st, "ALTER TABLE storage_location ADD COLUMN IF NOT EXISTS capacity INTEGER DEFAULT 100");
+            execSafe(st, "ALTER TABLE storage_location ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now()");
+            execSafe(st, "ALTER TABLE storage_location ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()");
+            execSafe(st, "UPDATE storage_location SET capacity = 100 WHERE capacity IS NULL OR capacity <= 0");
 
             // 4. Seed đủ 16 danh mục chuẩn trước khi chạy questionnaire và R2 dataset
             String insertCatSql = """

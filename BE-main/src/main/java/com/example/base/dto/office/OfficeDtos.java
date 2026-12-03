@@ -12,8 +12,20 @@ public final class OfficeDtos {
     public record Moderation(@NotBlank @Pattern(regexp="VISIBLE|HIDDEN") String status,
         @NotBlank @Size(max=2000) String reason, @NotNull OffsetDateTime expectedUpdatedAt) {}
     public record LocationInput(@NotBlank @Size(max=40) String code, @NotBlank @Size(max=150) String name,
-        Long parentId, boolean active) {}
-    public record LocationView(Long id, String code, String name, Long parentId, boolean active) {}
+        Long parentId, boolean active,
+        @Min(value = 1, message = "Số lượng chứa của kho phải từ 1 trở lên.")
+        @Max(value = 10000, message = "Số lượng chứa tối đa của kho là 10.000.")
+        Integer capacity) {
+        public LocationInput(String code, String name, Long parentId, boolean active) {
+            this(code, name, parentId, active, 100);
+        }
+    }
+    public record LocationView(Long id, String code, String name, Long parentId, boolean active,
+        long usedSlots, int maxSlots, boolean full) {
+        public LocationView(Long id, String code, String name, Long parentId, boolean active) {
+            this(id, code, name, parentId, active, 0L, 100, false);
+        }
+    }
     public record ReceiptView(Long id, String code, Long postId, String title, String status, String condition,
         String location, Long locationId, String receivedBy, OffsetDateTime receivedAt, String finderName, String finderContact,
         String items) {}
@@ -21,7 +33,18 @@ public final class OfficeDtos {
         String moderationStatus, String custodyMode, String category, String author, String authorEmail,
         String location, OffsetDateTime createdAt, OffsetDateTime updatedAt, String moderationNote,
         String moderatedBy, OffsetDateTime moderatedAt, List<String> images, ReceiptView receipt,
-        Long authorId, String owner, Long ownerId, String privateIdentifiers, String receiptPrivateIdentifiers) {}
+        Long authorId, String owner, Long ownerId, String privateIdentifiers, String receiptPrivateIdentifiers,
+        List<String> originalImages) {
+        public PostView(Long id, String title, String description, String postType, String status,
+                String moderationStatus, String custodyMode, String category, String author, String authorEmail,
+                String location, OffsetDateTime createdAt, OffsetDateTime updatedAt, String moderationNote,
+                String moderatedBy, OffsetDateTime moderatedAt, List<String> images, ReceiptView receipt,
+                Long authorId, String owner, Long ownerId, String privateIdentifiers, String receiptPrivateIdentifiers) {
+            this(id, title, description, postType, status, moderationStatus, custodyMode, category, author, authorEmail,
+                    location, createdAt, updatedAt, moderationNote, moderatedBy, moderatedAt, images, receipt,
+                    authorId, owner, ownerId, privateIdentifiers, receiptPrivateIdentifiers, List.of());
+        }
+    }
     public record ClaimantOption(Long id, String name, String email) {}
     public record CounterItemOption(Long postId, String code, String title) {}
     public record CounterItemPreview(Long postId, String code, String title, String category, String description,

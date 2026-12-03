@@ -14,6 +14,20 @@ import java.util.Optional;
 public interface ItemReceiptRepository extends JpaRepository<ItemReceipt, Long>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<ItemReceipt> {
     Optional<ItemReceipt> findByPostId(Long postId);
     boolean existsByStorageLocation_IdInAndStatusIn(java.util.Collection<Long> locations, java.util.Collection<String> statuses);
+    long countByStorageLocation_IdAndStatus(Long storageLocationId, String status);
+
+    interface LocationOccupancy {
+        Long getLocationId();
+        long getUsedSlots();
+    }
+
+    @Query("""
+        select r.storageLocation.id as locationId, count(r.id) as usedSlots
+        from ItemReceipt r
+        where r.storageLocation is not null and r.status = 'IN_STORAGE'
+        group by r.storageLocation.id
+        """)
+    List<LocationOccupancy> countInStorageByLocation();
 
     interface CounterItemMatch {
         Long getPostId();
