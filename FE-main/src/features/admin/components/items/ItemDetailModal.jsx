@@ -38,7 +38,7 @@ export default function ItemDetailModal({ selectedItemDetail, setSelectedItemDet
             style={{ width: '100%', maxHeight: '260px', objectFit: 'cover', borderRadius: '8px' }}
           />
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px', background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid rgba(0,0,0,0.04)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: '12px', background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid rgba(0,0,0,0.04)' }}>
             <div>
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Người đăng</div>
               <div style={{ fontWeight: 600, fontSize: '0.85rem', marginTop: '2px' }}>{selectedItemDetail.reporter}</div>

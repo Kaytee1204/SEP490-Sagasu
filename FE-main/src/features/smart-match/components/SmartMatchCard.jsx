@@ -120,7 +120,7 @@ export default function SmartMatchCard({ item, rank = 1 }) {
           <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#334155', marginBottom: '10px' }}>
             Chi tiết điểm đánh giá
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100px, 100%), 1fr))', gap: '10px' }}>
             {metrics.map((m) => (
               <div key={m.label}>
                 <div style={{ fontSize: '0.7rem', color: '#64748b', marginBottom: '4px' }}>{m.label}</div>

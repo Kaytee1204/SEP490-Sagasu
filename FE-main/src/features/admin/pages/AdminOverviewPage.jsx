@@ -101,7 +101,7 @@ export default function AdminOverviewPage() {
               <Users size={22} />
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-4 gap-2 border-t border-slate-100 pt-3.5 text-xs">
+          <div className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3.5 text-xs sm:grid-cols-4">
             <div className="rounded-lg bg-slate-50 py-2 text-center">
               <div className="text-[11px] text-slate-500">USER</div>
               <div className="mt-0.5 text-base font-extrabold text-slate-800">{byRole.USER ?? 0}</div>
@@ -136,7 +136,7 @@ export default function AdminOverviewPage() {
               <Package size={22} />
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3.5 text-xs">
+          <div className="mt-4 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3.5 text-xs sm:grid-cols-3">
             <div className="rounded-lg bg-rose-50/70 py-2 text-center">
               <div className="text-[11px] text-slate-500">Thất lạc (LOST)</div>
               <div className="mt-0.5 text-base font-extrabold text-rose-700">{posts.lost ?? 0}</div>
@@ -167,7 +167,7 @@ export default function AdminOverviewPage() {
               <ClipboardList size={22} />
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3.5 text-xs">
+          <div className="mt-4 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3.5 text-xs sm:grid-cols-3">
             <div className="rounded-lg bg-amber-50/80 py-2 text-center">
               <div className="text-[11px] text-slate-500">Chờ duyệt</div>
               <div className="mt-0.5 text-base font-extrabold text-amber-700">
@@ -200,7 +200,7 @@ export default function AdminOverviewPage() {
               <Warehouse size={22} />
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3.5 text-xs">
+          <div className="mt-4 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3.5 text-xs sm:grid-cols-3">
             <div className="rounded-lg bg-slate-50 py-2 text-center">
               <div className="text-[11px] text-slate-500">Tổng biên nhận</div>
               <div className="mt-0.5 text-base font-extrabold text-slate-800">{office.totalReceipts ?? 0}</div>
@@ -231,7 +231,7 @@ export default function AdminOverviewPage() {
               <ShieldAlert size={22} />
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3.5 text-xs">
+          <div className="mt-4 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3.5 text-xs sm:grid-cols-3">
             <div className="rounded-lg bg-rose-50/80 py-2 text-center">
               <div className="text-[11px] text-slate-500">Đang chờ xử lý</div>
               <div className="mt-0.5 text-base font-extrabold text-rose-700">{openReportsTotal}</div>
@@ -262,7 +262,7 @@ export default function AdminOverviewPage() {
               <Activity size={22} />
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3.5 text-xs">
+          <div className="mt-4 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3.5 text-xs sm:grid-cols-3">
             <div className="rounded-lg bg-indigo-50/80 py-2 text-center">
               <div className="text-[11px] text-slate-500">Hôm nay</div>
               <div className="mt-0.5 text-base font-extrabold text-indigo-700">{audit.todayEvents ?? 0}</div>

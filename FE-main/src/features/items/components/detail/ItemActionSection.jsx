@@ -46,7 +46,7 @@ export default function ItemActionSection({ item, isOwner }) {
         <ArrowRight size={18} />
       </Link>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))', gap: '12px' }}>
         <button type="button" className="btn btn-ghost btn-full" style={{ gap: '8px' }}>
           <Share2 size={16} /> Chia sẻ
         </button>

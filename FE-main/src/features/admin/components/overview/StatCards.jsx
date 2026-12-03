@@ -2,7 +2,7 @@ import React from 'react';
 
 export default function StatCards({ reports, items, pendingReports }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))', gap: '16px' }}>
       {[
         { label: 'Tổng bài đăng', value: '1,842', change: '+12.5%', isUp: true },
         { label: 'Đã trao trả thành công', value: '1,420', change: '+18.2%', isUp: true },

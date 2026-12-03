@@ -12,7 +12,7 @@ export default function UserTabsContent({ viewTab, setViewTab, user }) {
       {/* Tabs Bar */}
       <div style={{
         padding: '0 20px', background: '#fafbfc', borderBottom: '1px solid rgba(0,0,0,0.06)',
-        display: 'flex', gap: '4px'
+        display: 'flex', gap: '4px', overflowX: 'auto'
       }}>
         {[
           { id: 'overview', label: 'Hồ sơ & Uy tín' },
@@ -23,7 +23,7 @@ export default function UserTabsContent({ viewTab, setViewTab, user }) {
             key={tab.id}
             onClick={() => setViewTab(tab.id)}
             style={{
-              padding: '12px 18px', background: 'none', border: 'none',
+              padding: '12px 18px', background: 'none', border: 'none', whiteSpace: 'nowrap', flexShrink: 0,
               borderBottom: `2px solid ${viewTab === tab.id ? 'var(--teal-600)' : 'transparent'}`,
               color: viewTab === tab.id ? 'var(--teal-700)' : 'var(--text-secondary)',
               fontWeight: viewTab === tab.id ? 700 : 500, fontSize: '0.85rem', cursor: 'pointer',
@@ -38,7 +38,7 @@ export default function UserTabsContent({ viewTab, setViewTab, user }) {
       {/* Tab Content */}
       <div style={{ padding: '24px' }}>
         {viewTab === 'overview' && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '16px' }}>
             {/* Role & Verification */}
             <div style={{ padding: '18px', borderRadius: '8px', border: '1px solid rgba(0,0,0,0.06)', background: '#fafbfc' }}>
               <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>
