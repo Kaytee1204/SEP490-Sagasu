@@ -12,6 +12,7 @@ import ItemInfoSection from '../components/detail/ItemInfoSection';
 import ItemCharacteristics from '../components/detail/ItemCharacteristics';
 import OfficeHandoverAction from '../components/detail/OfficeHandoverAction';
 import SmartMatchModal from '../components/detail/SmartMatchModal';
+import TextSuggestionsPanel from '../components/detail/TextSuggestionsPanel';
 import { useAuth } from '@/context/AuthContext';
 import './ItemDetailPage.css';
 import useClaimDailyLimit from '@/features/claims/hooks/useClaimDailyLimit';
@@ -112,6 +113,8 @@ function PostDetail({ id, onRetry }) {
     time: event.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' }),
   };
   const images = (post.images || []).map(image => imageUrl(image.url)).filter(Boolean);
+  const originalImages = (post.images || []).map(image => image.originalUrl ? imageUrl(image.originalUrl) : null);
+  const redactedFlags = (post.images || []).map(image => Boolean(image.redacted));
   const canUseSmartMatch = post.postType === 'LOST' && (post.canEditOwnPost || isAdmin || isManager);
   const isOwnPost = post.isOwner || post.canEditOwnPost;
   const isFinished = ['RETURNED', 'CLOSED'].includes(post.status);
@@ -136,8 +139,14 @@ function PostDetail({ id, onRetry }) {
       </nav>
       <div className="container post-detail-grid">
         <div className="post-detail-media">
-          <ItemGallery images={images} title={item.title}
-            activeImage={activeImage} onSelectImage={setActiveImage} />
+          <ItemGallery
+            images={images}
+            originalImages={originalImages}
+            redactedFlags={redactedFlags}
+            title={item.title}
+            activeImage={activeImage}
+            onSelectImage={setActiveImage}
+          />
           <ItemCharacteristics description={post.description} />
         </div>
         <section className="post-detail-info" aria-label="Thông tin bài đăng">
@@ -224,6 +233,14 @@ function PostDetail({ id, onRetry }) {
 
         </section>
       </div>
+
+      {/* Gợi ý bài đăng tương tự thuần Text (Danh mục + Tiêu đề + Mốc thời gian, không dùng AI) cho chủ bài */}
+      {isOwnPost && post.status === 'OPEN' && (
+        <TextSuggestionsPanel
+          post={post}
+          highlight={location.state?.fromCreate === true}
+        />
+      )}
 
       {/* Smart Match Modal */}
       {canUseSmartMatch && <SmartMatchModal

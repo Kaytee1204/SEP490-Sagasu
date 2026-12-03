@@ -23,24 +23,48 @@ export async function getSmartMatches(id) {
   return response.data;
 }
 
+export async function getTextSuggestions(id) {
+  const response = await apiClient.get(`/posts/${encodeURIComponent(id)}/text-suggestions`);
+  return response.data;
+}
+
 export async function getPostCategories() {
   const response = await apiClient.get('/posts/categories');
   return response.data;
 }
 
-export async function createLostPost(data, images) {
-  return createPost('lost', data, images);
+export async function createLostPost(data, images, originalEntries = []) {
+  return createPost('lost', data, images, originalEntries);
 }
 
-export async function createFoundPost(data, images) {
-  return createPost('found', data, images);
+export async function createFoundPost(data, images, originalEntries = []) {
+  return createPost('found', data, images, originalEntries);
 }
 
-async function createPost(type, data, images) {
+async function createPost(type, data, images, originalEntries = []) {
   const form = new FormData();
   form.append('data', new Blob([JSON.stringify(data)], { type: 'application/json' }));
   images.forEach(file => form.append('images', file));
+  if (Array.isArray(originalEntries) && originalEntries.length > 0) {
+    const indexes = [];
+    originalEntries.forEach(({ index, file }) => {
+      if (file) {
+        form.append('originalImages', file);
+        indexes.push(String(index));
+      }
+    });
+    if (indexes.length > 0) {
+      form.append('originalImageIndexes', indexes.join(','));
+    }
+  }
   const response = await apiClient.upload(`/posts/${type}`, form);
+  return response.data;
+}
+
+export async function detectSensitiveRegions(file) {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await apiClient.upload('/posts/detect-sensitive', form);
   return response.data;
 }
 

@@ -90,35 +90,52 @@ public class PostController {
     @PostMapping(value = "/lost", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("hasAnyRole('USER', 'APPROVER', 'MANAGER', 'ADMIN')")
     @Operation(
-            summary = "[4.3] UC15: Đăng bài báo mất đồ (LOST) kèm 0–5 ảnh minh họa",
-            description = "Phần data là JSON (tiêu đề, danh mục, thời gian, địa điểm, requestId...); images là 0–5 ảnh JPG/PNG, tối đa 5 MB/ảnh."
+            summary = "[4.3] UC15: Đăng bài báo mất đồ (LOST) kèm 1–5 ảnh minh họa (hỗ trợ che ảnh)",
+            description = "Phần data là JSON; images là 1–5 ảnh hiển thị công khai (đã che mờ nếu người dùng chọn che); originalImages + originalImageIndexes là ảnh gốc chỉ dành cho Chủ bài / Manager / Office / Admin."
     )
     public ResponseEntity<ApiResponse<CreatedPostDto>> createLost(
             @Parameter(description = "Dữ liệu bài đăng Lost dạng JSON") @Valid @RequestPart("data") CreateLostPostRequest request,
-            @Parameter(description = "Danh sách file ảnh đính kèm (0-5 file, tối đa 5MB/file)") @RequestPart(value = "images", required = false) List<MultipartFile> images,
+            @Parameter(description = "Danh sách file ảnh đính kèm (1-5 file, tối đa 5MB/file)") @RequestPart(value = "images", required = false) List<MultipartFile> images,
+            @Parameter(description = "Danh sách ảnh gốc chưa che (tùy chọn)") @RequestPart(value = "originalImages", required = false) List<MultipartFile> originalImages,
+            @Parameter(description = "Vị trí index của các ảnh đã che (VD: 0,2)") @RequestPart(value = "originalImageIndexes", required = false) String originalImageIndexes,
             @Parameter(hidden = true) @AuthenticationPrincipal CustomUserDetails user) {
         return ResponseEntity.status(201).body(ApiResponse.ok("Đăng bài thành công",
-                creation.createLost(request, images, user)));
+                creation.createLost(request, images, originalImages, originalImageIndexes, user)));
     }
 
     @PostMapping(value = "/found", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("hasAnyRole('USER', 'APPROVER', 'MANAGER', 'ADMIN')")
     @Operation(
-            summary = "[4.4] UC16: Đăng bài nhặt được đồ (FOUND - P2P) kèm 0–5 ảnh",
-            description = "Đăng bài nhặt được đồ (custody_mode = P2P); chủ bài có thể gửi yêu cầu chuyển giao cho văn phòng sau khi đăng."
+            summary = "[4.4] UC16: Đăng bài nhặt được đồ (FOUND - P2P) kèm 1–5 ảnh (hỗ trợ che ảnh)",
+            description = "Đăng bài nhặt được đồ (custody_mode = P2P); hỗ trợ lưu ảnh gốc riêng nếu người dùng che mờ thông tin nhạy cảm."
     )
     public ResponseEntity<ApiResponse<CreatedPostDto>> createFound(
             @Parameter(description = "Dữ liệu bài đăng Found dạng JSON") @Valid @RequestPart("data") CreateFoundPostRequest request,
-            @Parameter(description = "Danh sách file ảnh đính kèm (0-5 file, tối đa 5MB/file)") @RequestPart(value = "images", required = false) List<MultipartFile> images,
+            @Parameter(description = "Danh sách file ảnh đính kèm (1-5 file, tối đa 5MB/file)") @RequestPart(value = "images", required = false) List<MultipartFile> images,
+            @Parameter(description = "Danh sách ảnh gốc chưa che (tùy chọn)") @RequestPart(value = "originalImages", required = false) List<MultipartFile> originalImages,
+            @Parameter(description = "Vị trí index của các ảnh đã che (VD: 0,2)") @RequestPart(value = "originalImageIndexes", required = false) String originalImageIndexes,
             @Parameter(hidden = true) @AuthenticationPrincipal CustomUserDetails user) {
         return ResponseEntity.status(201).body(ApiResponse.ok("Đăng bài thành công",
-                creation.createFound(request, images, user)));
+                creation.createFound(request, images, originalImages, originalImageIndexes, user)));
+    }
+
+    @PostMapping(value = "/detect-sensitive", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('USER', 'APPROVER', 'MANAGER', 'ADMIN')")
+    @Operation(
+            summary = "[4.9] AI Tự động phát hiện vùng nhạy cảm (Khuôn mặt & Mã QR) để gợi ý che mờ",
+            description = "Gửi ảnh sang AI Service (OpenCV YuNet + QRCodeDetector) trả về tọa độ chuẩn hóa các vùng khuôn mặt và mã QR cần che."
+    )
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> detectSensitive(
+            @RequestPart("file") MultipartFile file) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(ApiResponse.ok("Đã phân tích vùng nhạy cảm",
+                        smartMatchService.detectSensitiveRegions(file)));
     }
 
     @GetMapping("/{id}")
     @Operation(
             summary = "[4.5] UC14: Xem chi tiết bài đăng đang hiển thị theo ID",
-            description = "Yêu cầu đăng nhập. Không trả về đặc điểm nhận dạng bí mật hoặc ghi chú kiểm duyệt cho người xem thường."
+            description = "Yêu cầu đăng nhập. Chỉ Chủ bài đăng, Manager, Nhân viên văn phòng và Admin mới nhận được URL ảnh gốc chưa che."
     )
     public ResponseEntity<ApiResponse<PostDetailDto>> detail(
             @PathVariable String id,
@@ -131,7 +148,7 @@ public class PostController {
         }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(ApiResponse.ok(
-                        posts.getDetailForViewer(postId, user == null ? null : user.getId())));
+                        posts.getDetailForViewer(postId, user == null ? null : user.getId(), user == null ? null : user.getRole())));
     }
 
     @GetMapping("/{id}/private-identifiers")
@@ -158,6 +175,20 @@ public class PostController {
         privateIdentifiers.update(id, request, user);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(ApiResponse.ok("Đã lưu dấu hiệu nhận dạng riêng tư", null));
+    }
+
+    @GetMapping("/{id}/text-suggestions")
+    @PreAuthorize("hasAnyRole('USER', 'APPROVER', 'MANAGER', 'ADMIN')")
+    @Operation(
+            summary = "[4.10] Gợi ý bài đăng tương tự thuần Text (Danh mục + Tiêu đề + Mốc thời gian, không dùng AI)",
+            description = "Dành cho chủ sở hữu bài đăng xem ngay sau khi đăng hoặc kiểm tra các bài đăng mới gần giống về danh mục, tiêu đề và mốc thời gian."
+    )
+    public ResponseEntity<ApiResponse<List<com.example.base.dto.post.TextSuggestionDto>>> getTextSuggestions(
+            @PathVariable long id,
+            @Parameter(hidden = true) @AuthenticationPrincipal CustomUserDetails user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(ApiResponse.ok("Đã tải danh sách gợi ý theo nội dung",
+                        posts.findTextSuggestions(id, user == null ? null : user.getId(), user == null ? null : user.getRole())));
     }
 
     @GetMapping("/{id}/smart-matches")

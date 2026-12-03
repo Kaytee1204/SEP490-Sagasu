@@ -11,6 +11,7 @@ import PostSubmitResultDialog from '../components/post/PostSubmitResultDialog';
 import { getPostCategories, createLostPost, createFoundPost } from '../api/postApi';
 import useImageUploads from '@/hooks/useImageUploads';
 import ImageProcessingStatus from '@/components/common/ImageProcessingStatus';
+import ImageRedactModal from '@/components/common/ImageRedactModal';
 
 
 export default function PostItemPage() {
@@ -35,6 +36,7 @@ function PostComposer() {
   const [categoryError, setCategoryError] = useState('');
   const [categoryAttempt, setCategoryAttempt] = useState(0);
   const [images, setImages] = useState([]);
+  const [redactingIndex, setRedactingIndex] = useState(null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [switchingType, setSwitchingType] = useState(false);
@@ -54,7 +56,13 @@ function PostComposer() {
   const completed = useRef(false);
   const saveRevision = useRef(0);
   const replaceImages = useCallback(files => {
-    const restored = files.map(file => ({ file, preview: URL.createObjectURL(file) }));
+    const restored = files.map(file => ({
+      file,
+      originalFile: file,
+      preview: URL.createObjectURL(file),
+      redactOps: [],
+      redacted: false,
+    }));
     previews.current.forEach(url => URL.revokeObjectURL(url));
     previews.current = restored.map(image => image.preview);
     setImages(restored);
@@ -173,12 +181,42 @@ function PostComposer() {
     try {
       const prepared = await prepare(files);
       if (!prepared) return;
-      const added = prepared.map(file => ({ file, preview: URL.createObjectURL(file) }));
+      const added = prepared.map(file => ({
+        file,
+        originalFile: file,
+        preview: URL.createObjectURL(file),
+        redactOps: [],
+        redacted: false,
+      }));
       previews.current.push(...added.map(image => image.preview));
       setImages(current => [...current, ...added]);
     } catch (problem) {
       setError(problem.message);
     }
+  }
+
+  function handleSaveRedaction({ redactedFile, operations, isRedacted }) {
+    if (redactingIndex === null || !images[redactingIndex]) {
+      setRedactingIndex(null);
+      return;
+    }
+    const targetIdx = redactingIndex;
+    const nextPreview = URL.createObjectURL(redactedFile);
+    previews.current.push(nextPreview);
+    setImages(current => current.map((item, idx) => {
+      if (idx !== targetIdx) return item;
+      URL.revokeObjectURL(item.preview);
+      previews.current = previews.current.filter(url => url !== item.preview);
+      return {
+        ...item,
+        file: redactedFile,
+        originalFile: item.originalFile || item.file,
+        preview: nextPreview,
+        redactOps: operations,
+        redacted: Boolean(isRedacted),
+      };
+    }));
+    setRedactingIndex(null);
   }
 
   function remove(index, event) {
@@ -214,12 +252,24 @@ function PostComposer() {
       try { await savePostDraft(draftKey, { ...draftValue(), files: prepared, attempted: true }); }
       catch { throw new Error('Không lưu được bản nháp trên máy nên chưa gửi bài. Vui lòng kiểm tra bộ nhớ trình duyệt rồi thử lại.'); }
       setAttempted(true);
-      if (prepared.some((file, index) => file !== images[index].file)) replaceImages(prepared);
+      if (prepared.some((file, index) => file !== images[index].file)) {
+        setImages(current => current.map((item, index) => ({
+          ...item,
+          file: prepared[index] || item.file,
+        })));
+      }
+      const originalEntries = [];
+      for (let index = 0; index < images.length; index += 1) {
+        const item = images[index];
+        if (item.redacted && item.originalFile) {
+          originalEntries.push({ index, file: item.originalFile });
+        }
+      }
       const post = await (isFound ? createFoundPost : createLostPost)({
         requestId, title: formData.itemName.trim(), description: formData.description.trim(),
         categoryId: Number(formData.categoryId), locationText: formData.location.trim(),
         eventAt: `${formData.date}T${formData.time}:00+07:00`,
-      }, prepared);
+      }, prepared, originalEntries);
       completed.current = true;
       setCreated(post);
       try { await deletePostDraft(draftKey); } catch { /* Retained request ID makes retry safe even if cleanup fails. */ }
@@ -248,7 +298,7 @@ function PostComposer() {
       {!online && <p className="claim-alert" role="status">Đang ngoại tuyến. Bạn vẫn có thể soạn và lưu nháp trên máy; kết nối lại để đăng bài.</p>}
       {pendingDraft && <RestoreDraftDialog attempted={pendingDraft.attempted} onRestore={restoreDraft} onDiscard={discardDraft} />}
       {(created || submitError) && <PostSubmitResultDialog post={created} error={submitError} onClose={() => {
-        if (created) navigate(`/chi-tiet/${created.id}`, { replace: true });
+        if (created) navigate(`/chi-tiet/${created.id}`, { replace: true, state: { fromCreate: true } });
         else setSubmitError('');
       }} />}
 
@@ -262,7 +312,17 @@ function PostComposer() {
           <fieldset disabled={submitting || processing || switchingType || Boolean(created) || !draftLoaded || Boolean(pendingDraft) || attempted} className="post-compose-fields">
             <PostTypeSelector postType={isFound ? 'found' : 'lost'} onSelectType={selectPostType} />
             <div className="post-create-details"><StepDetailsForm formData={formData} postType={isFound ? 'found' : 'lost'} onChange={setFormData} categories={categories || []} />
-              <StepImagesUpload compact images={review.images} imageNames={images.map(image => image.file.name)} fileInputRef={fileInputRef} onUpload={upload} onRemove={remove} disabled={submitting || processing || switchingType} />
+              <StepImagesUpload
+                compact
+                images={review.images}
+                imageNames={images.map(image => image.file.name)}
+                redactedFlags={images.map(image => Boolean(image.redacted))}
+                fileInputRef={fileInputRef}
+                onUpload={upload}
+                onRemove={remove}
+                onRedact={index => setRedactingIndex(index)}
+                disabled={submitting || processing || switchingType}
+              />
             </div>
             <aside className="post-create-live"><LivePostPreview formData={review} postType={isFound ? 'found' : 'lost'} authorName={user?.fullName || user?.username} /></aside>
           </fieldset>
@@ -270,6 +330,13 @@ function PostComposer() {
           <button type="submit" className="btn btn-primary" disabled={submitting || processing || switchingType || Boolean(created) || !draftLoaded || Boolean(pendingDraft) || !online || (!attempted && !categories?.length)}>{processing ? 'Đang xử lý ảnh…' : switchingType ? 'Đang chuyển…' : submitting ? 'Đang đăng…' : attempted ? 'Thử đăng lại' : 'Đăng bài'}</button></div>
         </form>
       </div>
+      <ImageRedactModal
+        open={redactingIndex !== null && Boolean(images[redactingIndex])}
+        file={redactingIndex !== null ? (images[redactingIndex]?.originalFile || images[redactingIndex]?.file) : null}
+        initialOps={redactingIndex !== null ? (images[redactingIndex]?.redactOps || []) : []}
+        onClose={() => setRedactingIndex(null)}
+        onSave={handleSaveRedaction}
+      />
     </div>
   </main>;
 }
