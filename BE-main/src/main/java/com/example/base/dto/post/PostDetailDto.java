@@ -16,6 +16,9 @@ public record PostDetailDto(
         List<ImageDto> images, boolean canEditOwnPost, String moderationStatus,
         String authorName, OfficeReceiptDto officeReceipt, boolean canRequestOfficeHandover,
         boolean isOwner, boolean officeTransferPending, boolean canOpenChat) {
-    public record ImageDto(Long id, String url, int sortOrder) {
+    public record ImageDto(Long id, String url, int sortOrder, String originalUrl, boolean redacted) {
+        public ImageDto(Long id, String url, int sortOrder) {
+            this(id, url, sortOrder, null, false);
+        }
     }
 }

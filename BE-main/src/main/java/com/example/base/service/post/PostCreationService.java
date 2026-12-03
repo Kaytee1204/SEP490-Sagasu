@@ -45,20 +45,34 @@ public class PostCreationService {
 
     /** UC15: a Lost post always uses P2P. */
     public CreatedPostDto createLost(CreateLostPostRequest request, List<MultipartFile> files, CustomUserDetails user) {
+        return createLost(request, files, null, null, user);
+    }
+
+    public CreatedPostDto createLost(CreateLostPostRequest request, List<MultipartFile> files,
+                                     List<MultipartFile> originalFiles, String originalImageIndexes,
+                                     CustomUserDetails user) {
         PostDraft draft = new PostDraft("LOST", request.title(), request.description(), request.categoryId(),
                 request.locationText(), request.eventAt(), request.privateIdentifiers(), request.requestId());
-        return create(draft, files, user);
+        return create(draft, files, originalFiles, originalImageIndexes, user);
     }
 
     /** UC16: every new Found post starts in P2P; office handover is requested after publication. */
     public CreatedPostDto createFound(CreateFoundPostRequest request, List<MultipartFile> files, CustomUserDetails user) {
+        return createFound(request, files, null, null, user);
+    }
+
+    public CreatedPostDto createFound(CreateFoundPostRequest request, List<MultipartFile> files,
+                                      List<MultipartFile> originalFiles, String originalImageIndexes,
+                                      CustomUserDetails user) {
         PostHandoverPolicy.validateCreation(request.custodyMode(), request.handoverRequestedAt());
         PostDraft draft = new PostDraft("FOUND", request.title(), request.description(), request.categoryId(),
                 request.locationText(), request.eventAt(), request.privateIdentifiers(), request.requestId());
-        return create(draft, files, user);
+        return create(draft, files, originalFiles, originalImageIndexes, user);
     }
 
-    private CreatedPostDto create(PostDraft draft, List<MultipartFile> files, CustomUserDetails user) {
+    private CreatedPostDto create(PostDraft draft, List<MultipartFile> files,
+                                  List<MultipartFile> originalFiles, String originalImageIndexes,
+                                  CustomUserDetails user) {
         long authorId = PostAccessPolicy.requireAuthor(user);
         if (draft.requestId() != null) {
             var existing = findRequest(authorId, draft.requestId());
@@ -72,11 +86,15 @@ public class PostCreationService {
         if (images.isEmpty()) {
             throw new AppException(ErrorCode.BAD_REQUEST, "Vui lòng tải lên ít nhất 1 hình ảnh cho bài đăng.");
         }
+        java.util.Map<Integer, ValidatedImage> originalByIndex = parseOriginalImages(originalFiles, originalImageIndexes, images.size());
         List<String> uploadedKeys = new ArrayList<>();
+        List<String> cleanupKeys = new ArrayList<>();
+        java.util.Map<Integer, String> originalKeysByIndex = new java.util.HashMap<>();
 
         try {
             // Do not hold database locks while waiting for R2 uploads.
-            uploadImages(authorId, images, uploadedKeys);
+            uploadImages(authorId, images, uploadedKeys, cleanupKeys);
+            uploadOriginalImages(authorId, originalByIndex, originalKeysByIndex, cleanupKeys);
             var reused = new boolean[]{false};
             var result = new TransactionTemplate(transactionManager).execute(transaction -> {
                 if (draft.requestId() != null) {
@@ -86,26 +104,26 @@ public class PostCreationService {
                     if (existing != null) { reused[0] = true; return existing; }
                 }
                 restrictions.requireAvailableForSubmission(authorId, SubmissionRestrictions.Action.POST);
-                var saved = savePost(draft, authorId, images, uploadedKeys);
+                var saved = savePost(draft, authorId, images, uploadedKeys, originalKeysByIndex);
                 if (draft.requestId() != null) jdbc.update(
                         "insert into post_creation_request(account_id, request_id, post_id) values (?, ?, ?)",
                         authorId, draft.requestId(), saved.id());
                 return saved;
             });
             if (reused[0]) {
-                deleteUploadedImages(uploadedKeys);
+                deleteUploadedImages(cleanupKeys);
             } else if (result != null && aiIndexSyncService != null) {
                 aiIndexSyncService.syncPostByIdAsync(result.id());
             }
             return result;
         } catch (RuntimeException ex) {
-            deleteUploadedImages(uploadedKeys);
+            deleteUploadedImages(cleanupKeys);
             throw ex;
         }
     }
 
     private CreatedPostDto savePost(PostDraft draft, long authorId, List<ValidatedImage> images,
-                                   List<String> uploadedKeys) {
+                                   List<String> uploadedKeys, java.util.Map<Integer, String> originalKeysByIndex) {
         // Re-read role/status after uploads: use the current database account, not client data.
         var author = accounts.findActiveAccountForPostCreation(authorId)
                 .orElseThrow(() -> new AppException(ErrorCode.FORBIDDEN));
@@ -121,9 +139,41 @@ public class PostCreationService {
                     draft.locationText().trim(), draft.eventAt());
         }
         post.updatePrivateIdentifiers(draft.privateIdentifiers());
-        attachImages(post, images, uploadedKeys);
+        attachImages(post, images, uploadedKeys, originalKeysByIndex);
         posts.saveAndFlush(post);
         return new CreatedPostDto(post.getId(), post.getPostType(), post.getStatus(), post.getModerationStatus());
+    }
+
+    private java.util.Map<Integer, ValidatedImage> parseOriginalImages(
+            List<MultipartFile> originalFiles, String originalImageIndexes, int totalImages) {
+        java.util.Map<Integer, ValidatedImage> map = new java.util.HashMap<>();
+        if (originalFiles == null || originalFiles.isEmpty()) {
+            return map;
+        }
+        List<ValidatedImage> validatedOriginals = validator.validate(originalFiles);
+        if (validatedOriginals.isEmpty()) {
+            return map;
+        }
+        List<Integer> indexes = new ArrayList<>();
+        if (originalImageIndexes != null && !originalImageIndexes.isBlank()) {
+            for (String token : originalImageIndexes.split(",")) {
+                String trimmed = token.trim();
+                if (!trimmed.isEmpty()) {
+                    try {
+                        indexes.add(Integer.parseInt(trimmed));
+                    } catch (NumberFormatException ignored) {
+                        // Bỏ qua index không hợp lệ
+                    }
+                }
+            }
+        }
+        for (int i = 0; i < validatedOriginals.size(); i++) {
+            int targetIdx = i < indexes.size() ? indexes.get(i) : i;
+            if (targetIdx >= 0 && targetIdx < totalImages) {
+                map.put(targetIdx, validatedOriginals.get(i));
+            }
+        }
+        return map;
     }
 
     private CreatedPostDto findRequest(long authorId, UUID requestId) {
@@ -134,19 +184,32 @@ public class PostCreationService {
                 authorId, requestId).stream().findFirst().orElse(null);
     }
 
-    private void uploadImages(long authorId, List<ValidatedImage> images, List<String> uploadedKeys) {
+    private void uploadImages(long authorId, List<ValidatedImage> images, List<String> uploadedKeys, List<String> cleanupKeys) {
         for (ValidatedImage image : images) {
             String key = "posts/" + authorId + "/" + UUID.randomUUID() + "." + image.extension();
             uploadedKeys.add(key); // Include uncertain PUTs so they can be cleaned on failure.
+            cleanupKeys.add(key);
             storage.put(key, image.bytes(), image.mime());
         }
     }
 
-    private void attachImages(Post post, List<ValidatedImage> images, List<String> uploadedKeys) {
+    private void uploadOriginalImages(long authorId, java.util.Map<Integer, ValidatedImage> originals,
+                                      java.util.Map<Integer, String> originalKeysByIndex, List<String> cleanupKeys) {
+        for (var entry : originals.entrySet()) {
+            ValidatedImage image = entry.getValue();
+            String key = "posts/originals/" + authorId + "/" + UUID.randomUUID() + "." + image.extension();
+            originalKeysByIndex.put(entry.getKey(), key);
+            cleanupKeys.add(key);
+            storage.put(key, image.bytes(), image.mime());
+        }
+    }
+
+    private void attachImages(Post post, List<ValidatedImage> images, List<String> uploadedKeys,
+                              java.util.Map<Integer, String> originalKeysByIndex) {
         for (int index = 0; index < images.size(); index++) {
             ValidatedImage image = images.get(index);
-            post.addImage(new PostImage(uploadedKeys.get(index), index, image.mime(), image.bytes().length,
-                    image.width(), image.height(), image.hash()));
+            post.addImage(new PostImage(uploadedKeys.get(index), originalKeysByIndex.get(index), index,
+                    image.mime(), image.bytes().length, image.width(), image.height(), image.hash()));
         }
     }
 

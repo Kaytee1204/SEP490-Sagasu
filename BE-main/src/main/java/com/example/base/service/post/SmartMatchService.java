@@ -144,6 +144,62 @@ public class SmartMatchService {
     }
 
     /**
+     * Gọi AI Service (`POST /api/detect-sensitive`) sử dụng OpenCV YuNet + QRCodeDetector
+     * để tự động phát hiện khuôn mặt và mã QR cần che mờ trước khi đăng bài.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> detectSensitiveRegions(org.springframework.web.multipart.MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Vui lòng chọn ảnh để phân tích vùng cần che.");
+        }
+        try {
+            byte[] bytes = file.getBytes();
+            String filename = (file.getOriginalFilename() != null && !file.getOriginalFilename().isBlank())
+                    ? file.getOriginalFilename() : "upload.jpg";
+
+            org.springframework.core.io.ByteArrayResource resource = new org.springframework.core.io.ByteArrayResource(bytes) {
+                @Override
+                public String getFilename() {
+                    return filename;
+                }
+            };
+
+            org.springframework.util.MultiValueMap<String, Object> body = new org.springframework.util.LinkedMultiValueMap<>();
+            body.add("file", resource);
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+            HttpEntity<org.springframework.util.MultiValueMap<String, Object>> entity = new HttpEntity<>(body, headers);
+
+            SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+            factory.setConnectTimeout(4000);
+            factory.setReadTimeout(15000);
+            RestTemplate restTemplate = new RestTemplate(factory);
+
+            String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/api/detect-sensitive";
+            Map<String, Object> response = restTemplate.postForObject(endpoint, entity, Map.class);
+            if (response != null && response.get("data") instanceof Map<?, ?> dataMap) {
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("regions", dataMap.get("regions") != null ? dataMap.get("regions") : List.of());
+                out.put("faceCount", dataMap.get("faceCount") != null ? dataMap.get("faceCount") : 0);
+                out.put("qrCount", dataMap.get("qrCount") != null ? dataMap.get("qrCount") : 0);
+                out.put("serviceAvailable", true);
+                return out;
+            }
+            return Map.of("regions", List.of(), "faceCount", 0, "qrCount", 0, "serviceAvailable", true);
+        } catch (Exception ex) {
+            log.warn("AI Service detect-sensitive unavailable ({}): {}", aiServiceUrl, ex.getMessage());
+            return Map.of(
+                    "regions", List.of(),
+                    "faceCount", 0,
+                    "qrCount", 0,
+                    "serviceAvailable", false,
+                    "message", "Dịch vụ AI tự động phát hiện tạm thời chưa kết nối. Bạn vẫn có thể khoanh vùng che thủ công."
+            );
+        }
+    }
+
+    /**
      * Gọi endpoint `POST /api/search` của Kiến trúc 3 lớp:
      * Gửi bài gốc (`sourceItem`) kèm danh sách bài ngược loại mới nhất (`recentCandidates`) để đồng bộ tức thì
      * các bài vừa đăng trước khi quét toàn bộ kho chỉ mục.

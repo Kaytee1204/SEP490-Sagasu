@@ -43,11 +43,26 @@ public class PostMapper {
     }
 
     public PostDetailDto toDetail(Post post, Long viewerId, OfficeReceiptDto officeReceipt, boolean canRequestOfficeHandover) {
+        return toDetail(post, viewerId, null, officeReceipt, canRequestOfficeHandover);
+    }
+
+    public PostDetailDto toDetail(Post post, Long viewerId, com.example.base.entity.AccountRole viewerRole,
+                                  OfficeReceiptDto officeReceipt, boolean canRequestOfficeHandover) {
         var category = post.getCategory();
-        var images = post.getImages().stream().map(image -> new PostDetailDto.ImageDto(image.getId(),
-                storage.readUrl(image.getStorageKey(), image.getImageUrl()), image.getSortOrder())).toList();
         boolean isOwner = viewerId != null && (viewerId.equals(post.getAccount().getId())
                 || (post.getCreatedBy() != null && viewerId.equals(post.getCreatedBy().getId())));
+        boolean canViewOriginal = viewerRole == com.example.base.entity.AccountRole.ADMIN
+                || viewerRole == com.example.base.entity.AccountRole.MANAGER
+                || viewerRole == com.example.base.entity.AccountRole.APPROVER;
+        var images = post.getImages().stream().map(image -> {
+            boolean redacted = image.getOriginalStorageKey() != null && !image.getOriginalStorageKey().isBlank();
+            String originalUrl = (canViewOriginal && redacted)
+                    ? storage.readUrl(image.getOriginalStorageKey(), null)
+                    : null;
+            return new PostDetailDto.ImageDto(image.getId(),
+                    storage.readUrl(image.getStorageKey(), image.getImageUrl()),
+                    image.getSortOrder(), originalUrl, redacted);
+        }).toList();
         return new PostDetailDto(post.getId(), post.getPostType(), post.getTitle(), post.getDescription(),
                 category.getCategoryId(), category.getName(), post.getLocationText(), post.getLatitude(),
                 post.getLongitude(),

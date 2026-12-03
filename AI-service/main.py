@@ -1,10 +1,11 @@
 import logging
 from typing import List, Dict, Any, Optional
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from src.matcher import SmartMatcher
+from src.sensitive_detector import SensitiveRegionDetector
 
 # Cấu hình log cho AI service để theo dõi thời gian xử lý và tỷ lệ cache hit/miss
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -33,6 +34,7 @@ app.add_middleware(
 # Khởi tạo Singleton SmartMatcher 1 lần duy nhất khi server bật
 # (Giữ sẵn model YOLOv8, CLIP Vision, CLIP Text, PersistentVectorStore và MultimodalVectorIndex trong RAM)
 matcher = SmartMatcher()
+sensitive_detector = SensitiveRegionDetector()
 
 
 class ItemData(BaseModel):
@@ -238,6 +240,33 @@ def match_items(req: MatchRequest):
         )
     except Exception as ex:
         logger.error(f"Error during matching: {ex}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+@app.post("/api/detect-sensitive")
+async def detect_sensitive_regions(file: UploadFile = File(...)):
+    """
+    Tự động phát hiện khuôn mặt & mã QR trên ảnh upload (Mức 1 - OpenCV)
+    để gợi ý vùng che mờ trước khi đăng bài công khai.
+    """
+    try:
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="File ảnh trống.")
+        if len(raw) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Kích thước ảnh vượt quá 10MB.")
+        result = sensitive_detector.detect_bytes(raw)
+        return {
+            "code": 200,
+            "message": "Detected sensitive regions",
+            "data": result,
+        }
+    except HTTPException:
+        raise
+    except ValueError as ex:
+        raise HTTPException(status_code=400, detail=str(ex))
+    except Exception as ex:
+        logger.error(f"Error detecting sensitive regions: {ex}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(ex))
 
 

@@ -9,6 +9,7 @@ import ReceiptImagePicker from '@/features/receipt/components/ReceiptImagePicker
 import StorageLocationSelect from '@/features/receipt/components/StorageLocationSelect';
 import useImageUploads from '@/hooks/useImageUploads';
 import ImageProcessingStatus from '@/components/common/ImageProcessingStatus';
+import ImageRedactModal from '@/components/common/ImageRedactModal';
 
 const inputStyle = 'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-base text-slate-800 outline-none transition placeholder:text-slate-600 focus:border-teal-500 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-50';
 
@@ -31,6 +32,7 @@ function ReceiptEditor({ receipt, categories, locations }) {
   }));
   const [kept, setKept] = useState(receipt?.images || []);
   const [files, setFiles] = useState([]);
+  const [redactingIdx, setRedactingIdx] = useState(null);
   const [errors, setErrors] = useState({});
   const [error, setError] = useState('');
   const [saving, setBusy] = useState(false);
@@ -83,10 +85,25 @@ function ReceiptEditor({ receipt, categories, locations }) {
       const prepared = await prepare(selected);
       if (!prepared) return;
       const next = prepared.map((file) => {
-        const preview = URL.createObjectURL(file); previewUrls.current.add(preview); return { file, preview };
+        const preview = URL.createObjectURL(file); previewUrls.current.add(preview);
+        return { file, originalFile: file, preview, redactOps: [], redacted: false };
       });
       setFiles((current) => [...current, ...next]); setDirty(true);
     } catch (problem) { setErrors((current) => ({ ...current, images: problem.message })); }
+  };
+  const saveRedaction = ({ redactedFile, operations, isRedacted }) => {
+    if (redactingIdx === null || !files[redactingIdx]) { setRedactingIdx(null); return; }
+    const targetIdx = redactingIdx;
+    const nextPreview = URL.createObjectURL(redactedFile);
+    previewUrls.current.add(nextPreview);
+    setFiles((current) => current.map((item, idx) => {
+      if (idx !== targetIdx) return item;
+      URL.revokeObjectURL(item.preview);
+      previewUrls.current.delete(item.preview);
+      return { ...item, file: redactedFile, originalFile: item.originalFile || item.file, preview: nextPreview, redactOps: operations, redacted: Boolean(isRedacted) };
+    }));
+    setDirty(true);
+    setRedactingIdx(null);
   };
   const removeNew = (index) => {
     URL.revokeObjectURL(files[index].preview); previewUrls.current.delete(files[index].preview);
@@ -156,7 +173,7 @@ function ReceiptEditor({ receipt, categories, locations }) {
             </Section>
           </div>
           <aside className="space-y-4 xl:sticky xl:top-4">
-            <section id="receipt-images" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><ReceiptImagePicker kept={kept} files={files} onAdd={addFiles} onRemoveNew={removeNew} onRemoveOld={(id) => { setKept((current) => current.filter((image) => image.id !== id)); setDirty(true); setErrors((current) => ({ ...current, images: '' })); }} disabled={busy} error={errors.images} /><ImageProcessingStatus active={processing} /></section>
+            <section id="receipt-images" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><ReceiptImagePicker kept={kept} files={files} onAdd={addFiles} onRemoveNew={removeNew} onRedactNew={setRedactingIdx} onRemoveOld={(id) => { setKept((current) => current.filter((image) => image.id !== id)); setDirty(true); setErrors((current) => ({ ...current, images: '' })); }} disabled={busy} error={errors.images} /><ImageProcessingStatus active={processing} /></section>
             <p className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-blue-900">Ảnh và mô tả sẽ xuất hiện trên bài đăng. Tránh chụp số giấy tờ, thông tin liên hệ hoặc đặc điểm dùng để xác minh chủ sở hữu.</p><div className="rounded-2xl border border-teal-100 bg-teal-50/70 p-5"><div className="mb-3 flex items-center gap-2 text-base font-semibold text-teal-900"><ClipboardList size={17} />Trước khi tiếp nhận</div><div className="space-y-3 text-sm leading-5 text-teal-800"><p className="flex gap-2"><Check size={15} className="mt-0.5 shrink-0" />Thông tin rõ ràng, đúng với đồ vật thực tế.</p><p className="flex gap-2"><MapPin size={15} className="mt-0.5 shrink-0" />Địa điểm và thời gian đủ để đối chiếu.</p><p className="flex gap-2"><ShieldCheck size={15} className="mt-0.5 shrink-0" />Lưu nháp để xem lại. Bài chỉ được đăng khi bạn xác nhận đã nhận tài sản.</p></div></div>
           </aside>
         </div>
@@ -167,6 +184,13 @@ function ReceiptEditor({ receipt, categories, locations }) {
         <div className="flex gap-3"><button type="button" disabled={busy} onClick={cancel} className="rounded-xl border border-slate-200 px-4 py-2.5 text-base font-semibold text-slate-600 disabled:opacity-50">Hủy</button><button type="submit" disabled={busy} className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-base font-semibold text-white hover:bg-teal-800 disabled:opacity-50">{busy ? <LoaderCircle size={17} className="animate-spin" /> : <Save size={17} />}{busy ? 'Đang lưu hồ sơ…' : receipt ? 'Lưu & xem lại' : 'Lưu nháp & xem lại'}</button></div>
       </div>
     </form>
+    <ImageRedactModal
+      open={redactingIdx !== null && Boolean(files[redactingIdx])}
+      file={redactingIdx !== null ? (files[redactingIdx]?.originalFile || files[redactingIdx]?.file) : null}
+      initialOps={redactingIdx !== null ? (files[redactingIdx]?.redactOps || []) : []}
+      onClose={() => setRedactingIdx(null)}
+      onSave={saveRedaction}
+    />
   </div>;
 }
 

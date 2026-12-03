@@ -1,18 +1,67 @@
 import React from 'react';
-import { Camera, X } from 'lucide-react';
+import { Camera, Shield, ShieldCheck, X } from 'lucide-react';
 import { IMAGE_ACCEPT, IMAGE_FORMATS } from '@/utils/imageUploads';
 import ImageUploadButton from '@/components/common/ImageUploadButton';
 
-export default function StepImagesUpload({ images, imageNames = [], fileInputRef, onUpload, onRemove, compact = false, disabled = false }) {
+export default function StepImagesUpload({
+  images,
+  imageNames = [],
+  redactedFlags = [],
+  fileInputRef,
+  onUpload,
+  onRemove,
+  onRedact,
+  compact = false,
+  disabled = false,
+}) {
   if (compact) return <div className="post-upload-compact">
     <div className="post-upload-heading"><span>Hình ảnh <span style={{ color: '#dc2626' }}>*</span> ({images.length}/5)</span><small>Bắt buộc tối thiểu 1 ảnh · {IMAGE_FORMATS} · tối đa 5 MB/ảnh</small></div>
     <div className="post-upload-strip">
-      {images.map((src, index) => <div className="post-upload-thumb" key={src}>
-        <img src={src} alt={`Ảnh đã chọn ${index + 1}`} title={imageNames[index]} />
-        <button type="button" disabled={disabled} aria-label={`Xóa ảnh ${index + 1}`} onClick={event => onRemove(index, event)}><X size={12} /></button>
-      </div>)}
+      {images.map((src, index) => {
+        const isRedacted = Boolean(redactedFlags[index]);
+        return (
+          <div className={`post-upload-card ${isRedacted ? 'is-redacted' : ''}`} key={`${src}-${index}`}>
+            <div className="post-upload-card-media">
+              <img src={src} alt={`Ảnh đã chọn ${index + 1}`} title={imageNames[index]} />
+              {isRedacted && (
+                <span className="post-upload-badge">
+                  <ShieldCheck size={11} />
+                  Đã che
+                </span>
+              )}
+              <button
+                type="button"
+                className="post-upload-remove"
+                disabled={disabled}
+                aria-label={`Xóa ảnh ${index + 1}`}
+                onClick={event => onRemove(index, event)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+            {onRedact && (
+              <button
+                type="button"
+                className={`post-upload-redact-btn ${isRedacted ? 'is-redacted' : ''}`}
+                disabled={disabled}
+                onClick={(event) => { event.stopPropagation(); onRedact(index); }}
+                title="Che mờ khuôn mặt, mã QR, số CCCD hoặc thông tin cá nhân"
+              >
+                {isRedacted ? <ShieldCheck size={13} /> : <Shield size={13} />}
+                <span>{isRedacted ? 'Sửa vùng che' : 'Che mờ ảnh'}</span>
+              </button>
+            )}
+          </div>
+        );
+      })}
       {images.length < 5 && <ImageUploadButton disabled={disabled} inputRef={fileInputRef} onChange={onUpload} />}
     </div>
+    {images.length > 0 && onRedact && (
+      <p className="post-upload-hint">
+        <Shield size={13} />
+        <span>Bấm <strong>Che mờ ảnh</strong> để che khuôn mặt, mã QR, số CCCD hoặc thông tin cá nhân trước khi đăng.</span>
+      </p>
+    )}
   </div>;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>

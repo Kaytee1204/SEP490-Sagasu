@@ -24,6 +24,9 @@ public class PostImage {
     @JsonIgnore
     @Column(name = "storage_key", nullable = false, columnDefinition = "text", length = org.hibernate.Length.LONG32)
     private String storageKey;
+    @JsonIgnore
+    @Column(name = "original_storage_key", columnDefinition = "text", length = org.hibernate.Length.LONG32)
+    private String originalStorageKey;
     @Column(name = "image_url", columnDefinition = "text", length = org.hibernate.Length.LONG32)
     private String imageUrl;
     @Column(name = "sort_order", nullable = false)
@@ -42,7 +45,12 @@ public class PostImage {
     private OffsetDateTime createdAt;
 
     public PostImage(String key, int order, String mimeType, long size, int width, int height, String hash) {
+        this(key, null, order, mimeType, size, width, height, hash);
+    }
+
+    public PostImage(String key, String originalStorageKey, int order, String mimeType, long size, int width, int height, String hash) {
         this.storageKey = key;
+        this.originalStorageKey = originalStorageKey;
         this.sortOrder = order;
         this.mimeType = mimeType;
         this.sizeBytes = size;

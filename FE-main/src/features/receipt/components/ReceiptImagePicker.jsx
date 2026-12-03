@@ -1,4 +1,4 @@
-import { Camera, Plus, X, ImageOff } from 'lucide-react';
+import { Camera, Plus, Shield, ShieldCheck, X, ImageOff } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { IMAGE_ACCEPT, IMAGE_FORMATS } from '@/utils/imageUploads';
 
@@ -8,7 +8,7 @@ export function ReceiptImage({ src, alt, className = '' }) {
   return <img src={src} alt={alt} className={className} onError={() => setFailed(true)} />;
 }
 
-export default function ReceiptImagePicker({ kept, files, onAdd, onRemoveOld, onRemoveNew, error, disabled }) {
+export default function ReceiptImagePicker({ kept, files, onAdd, onRemoveOld, onRemoveNew, onRedactNew, error, disabled }) {
   const input = useRef(null);
   const total = kept.length + files.length;
   return <div className="relative">
@@ -24,10 +24,27 @@ export default function ReceiptImagePicker({ kept, files, onAdd, onRemoveOld, on
         <span className="absolute bottom-2 left-2 rounded bg-black/60 px-2 py-1 text-xs font-medium text-white">Đã lưu</span>
         <button type="button" disabled={disabled} aria-label={`Bỏ ảnh đã lưu ${index + 1}`} onClick={() => onRemoveOld(image.id)} className="absolute right-2 top-2 rounded-full bg-white p-1.5 text-slate-700 shadow hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"><X size={15} /></button>
       </div>)}
-      {files.map((image, index) => <div key={image.preview} className="relative overflow-hidden rounded-xl border border-teal-200">
-        <img src={image.preview} alt={`Ảnh mới ${index + 1}`} className="aspect-[4/3] w-full object-cover" />
-        <span className="absolute bottom-2 left-2 rounded bg-teal-800 px-2 py-1 text-xs font-medium text-white">Ảnh mới</span>
-        <button type="button" disabled={disabled} aria-label={`Bỏ ảnh mới ${index + 1}`} onClick={() => onRemoveNew(index)} className="absolute right-2 top-2 rounded-full bg-white p-1.5 text-slate-700 shadow hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"><X size={15} /></button>
+      {files.map((image, index) => <div key={image.preview} className="flex flex-col overflow-hidden rounded-xl border border-teal-200 bg-white">
+        <div className="relative">
+          <img src={image.preview} alt={`Ảnh mới ${index + 1}`} className="aspect-[4/3] w-full object-cover" />
+          <span className="absolute bottom-2 left-2 rounded bg-teal-800 px-2 py-1 text-xs font-medium text-white">{image.redacted ? 'Đã che' : 'Ảnh mới'}</span>
+          <button type="button" disabled={disabled} aria-label={`Bỏ ảnh mới ${index + 1}`} onClick={() => onRemoveNew(index)} className="absolute right-2 top-2 rounded-full bg-white p-1.5 text-slate-700 shadow hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"><X size={15} /></button>
+        </div>
+        {onRedactNew && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onRedactNew(index)}
+            className={`inline-flex items-center justify-center gap-1.5 border-t border-teal-100 px-2.5 py-2 text-xs font-bold transition ${
+              image.redacted
+                ? 'bg-teal-50 text-teal-800 hover:bg-teal-700 hover:text-white'
+                : 'bg-slate-50 text-teal-700 hover:bg-teal-700 hover:text-white'
+            } disabled:opacity-50`}
+          >
+            {image.redacted ? <ShieldCheck size={13} /> : <Shield size={13} />}
+            <span>{image.redacted ? 'Sửa vùng che' : 'Che mờ ảnh'}</span>
+          </button>
+        )}
       </div>)}
     </div>}
     {total < 5 && <button type="button" disabled={disabled} onClick={() => input.current?.click()}

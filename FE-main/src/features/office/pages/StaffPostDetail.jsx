@@ -18,7 +18,9 @@ export default function StaffPostDetail() {
   const state = useLoad(() => officeApi.post(id), id);
   const [dialog, setDialog] = useState(false);
   const [message, setMessage] = useState("");
+  const [showOriginal, setShowOriginal] = useState(false);
   const post = state.data;
+  const hasOriginals = Boolean(post?.originalImages?.some(Boolean));
   return (
     <div className="office-page">
       <Link className="of-back" to="/admin/items">
@@ -51,12 +53,30 @@ export default function StaffPostDetail() {
             <div className="of-detail-grid">
               <div>
                 <section className="of-panel">
+                  {hasOriginals && (
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 12 }}>
+                      <span className="of-muted" style={{ margin: 0 }}>
+                        {showOriginal ? "Đang xem ảnh gốc chưa che" : "Bài đăng có ảnh đã che thông tin nhạy cảm"}
+                      </span>
+                      <button
+                        type="button"
+                        className="of-button"
+                        onClick={() => setShowOriginal((prev) => !prev)}
+                      >
+                        {showOriginal ? <EyeOff size={15} /> : <Eye size={15} />}
+                        {showOriginal ? "Xem ảnh đã che" : "Xem ảnh gốc (chưa che)"}
+                      </button>
+                    </div>
+                  )}
                   <div className="of-gallery">
-                    {post.images.map((src, i) => (
-                      <a key={src} href={src} target="_blank" rel="noreferrer">
-                        <img src={src} alt={`Ảnh đồ vật ${i + 1}`} />
-                      </a>
-                    ))}
+                    {post.images.map((src, i) => {
+                      const displaySrc = showOriginal && post.originalImages?.[i] ? post.originalImages[i] : src;
+                      return (
+                        <a key={`${displaySrc}-${i}`} href={displaySrc} target="_blank" rel="noreferrer">
+                          <img src={displaySrc} alt={`Ảnh đồ vật ${i + 1}`} />
+                        </a>
+                      );
+                    })}
                   </div>
                   <h2>Nội dung bài đăng</h2>
                   <p className="of-prose">{post.description}</p>
