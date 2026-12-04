@@ -26,6 +26,6 @@ public record ReceiptDto(Long id, String receiptCode, String status, String revi
             storageLocationName, storageLocationActive, receivedAt, finderName, finderContact, postId,
             receivedBy, canProcess, null);
     }
-    public record ImageDto(Long id, String url, boolean sensitive) {}
+    public record ImageDto(Long id, String url, boolean sensitive, String originalUrl) {}
 }
 

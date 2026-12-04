@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { officeApi } from "../api/officeApi";
+import { ReceiptImage } from "@/features/receipt/components/ReceiptImagePicker";
 import { date } from "../officeUtils";
 import { TIME_RANGE_OPTIONS, matchesTimeFilter } from "@/features/claims/utils/claimUtils";
 import useLoad from "../hooks/useLoad";
@@ -305,6 +306,9 @@ export default function StorageWorkspace({ locationsOnly = false }) {
                         {displayedItems.map((item) => (
                           <article key={item.id} className="sw-table-row sw-grid-storage">
                             <div className="sw-item-cell">
+                              <div className="sw-thumb">
+                                <ReceiptImage key={item.thumbnailUrl} src={item.thumbnailUrl} alt="" className="h-full w-full object-cover" />
+                              </div>
                               <div className="sw-item-text">
                                 <Link
                                   className="sw-item-title"
@@ -316,6 +320,7 @@ export default function StorageWorkspace({ locationsOnly = false }) {
                                 >
                                   {item.title}
                                 </Link>
+                                <div className="sw-item-sub"><span>{item.categoryName || "Chưa có danh mục"}</span></div>
                               </div>
                             </div>
 

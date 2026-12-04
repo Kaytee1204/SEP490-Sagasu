@@ -30,9 +30,7 @@
 .claim-list-tabs > button.active { border-color: #e0e9e2; background: #fff; color: #1b745a; box-shadow: 0 2px 6px rgba(23, 60, 53, 0.06); }
 .claim-list-tabs > button:hover:not(.active) { background: #e3eee7; color: #2a644d; }
 
-.claim-list-office-link { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 42px; padding: 9px 13px; border: 1px solid #cbded2; border-radius: 10px; color: #2d6a53; background: #fff; text-decoration: none; font-size: .8rem; font-weight: 600; line-height: 1.4; transition: all .15s; }
-.claim-list-office-link:hover { background: #f2f8f4; border-color: #89b59a; }
-.claim-list-office-link svg { flex-shrink: 0; }
+.claim-list-dropoff-link { display: inline-flex; align-items: center; gap: 6px; padding: 8px 0; color: #245f49; font-size: .86rem; font-weight: 600; }
 
 .claim-list-filter-row { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 16px; margin-top: 16px; padding-top: 16px; border-top: 1px solid #edf2ee; }
 .claim-list-status-group { display: grid; gap: 7px; }
@@ -262,6 +260,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.claim-modern-item-info .claim-office-tag { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; padding: 3px 8px; border-radius: 6px; background: #e7f3ed; color: #1b624a; font-weight: 600; }
 
 .claim-modern-id-cell {
   color: #475569;
@@ -447,7 +446,7 @@
   .claim-list-controls { padding: 15px; }
   .claim-list-navigation { flex-direction: column; align-items: stretch; gap: 12px; }
   .claim-list-tabs > button { flex: 1; min-width: 0; padding-inline: 9px; font-size: .76rem; }
-  .claim-list-office-link { justify-content: center; }
+  .claim-list-dropoff-link { align-self: flex-start; }
   .claim-list-filter-row { align-items: stretch; gap: 12px; }
   .claim-list-status-group,
   .claim-time-filter-bar,

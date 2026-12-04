@@ -13,7 +13,7 @@ export default function OfficeCounterSession({ claimId, deadline, expired, onRef
         <QRCodeSVG value={url} size={144} marginSize={4} title="Mã QR mở biên bản của người nhận" />
         <div>
           <h3><QrCode size={18} aria-hidden="true" /> Quét mã để xác nhận</h3>
-          <p>Người nhận cũng có thể mở <strong>Nhận đồ tại văn phòng</strong> và chọn yêu cầu <strong>#{claimId}</strong>.</p>
+          <p>Người nhận cũng có thể mở <strong>Danh sách yêu cầu nhận đồ</strong>, chọn <strong>Tôi yêu cầu</strong> và mở hồ sơ <strong>#{claimId}</strong>.</p>
           <p className="of-counter-deadline">Hạn xác nhận <time dateTime={deadline}>{date(deadline)}</time></p>
         </div>
       </div>

@@ -63,7 +63,7 @@ public class PostImage {
         this.post = post;
     }
 
-    /** The published receipt is immutable; both records retain the same image object. */
+    /** Reuse the public version. The original remains accessible through the receipt only. */
     public static PostImage fromReceipt(ItemReceiptImage image, int order) {
         if (image.isSensitive()) throw new IllegalArgumentException("Internal images cannot be published");
         PostImage result = new PostImage();

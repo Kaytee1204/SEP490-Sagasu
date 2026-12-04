@@ -69,10 +69,10 @@ public class OfficeTransferService {
         return jdbc.queryForList(query,accountId).stream().map(row->{
             Long id=number(row,"post_id");
             Post p=posts.findById(id).orElseThrow();
-            IntakePost current=intakePost(p);
+            IntakePost current=intakePost(p, true);
             Number transferId=(Number)row.get("transfer_id");
             return new CounterPost(id,p.getTitle(),p.getDescription(),current.images().stream().map(IntakePostImage::url).toList(),
-                handoverCount(id),current,transferId==null?null:originalPost(transferId.longValue(),row));
+                handoverCount(id),current,transferId==null?null:originalPost(transferId.longValue(),row,true));
         }).toList();
     }
 
@@ -124,8 +124,8 @@ public class OfficeTransferService {
             """,Long.class,postId,actor.getId(),post.getTitle(),post.getDescription(),
                 post.getCategory().getCategoryId(),post.getCategory().getName());
         jdbc.update("""
-            insert into office_transfer_post_image(transfer_id,post_image_id,storage_key,image_url,sort_order)
-            select ?,post_image_id,storage_key,image_url,sort_order from post_image where post_id=?
+            insert into office_transfer_post_image(transfer_id,post_image_id,storage_key,image_url,sort_order,original_storage_key)
+            select ?,post_image_id,storage_key,image_url,sort_order,original_storage_key from post_image where post_id=?
             """,transferId,postId);
         post.requestOfficeHandover();
         notifications.notifyRoles(List.of(APPROVER),actor.getId(),"OFFICE_TRANSFER_REQUESTED",
@@ -148,7 +148,7 @@ public class OfficeTransferService {
         Long count=jdbc.queryForObject("select count(*)"+filter,Long.class,status,status,status,status,mine,actor.getId(),search);
         List<Long> ids=jdbc.query("select t.transfer_id"+filter+" order by t.requested_at desc,t.transfer_id desc limit 12 offset ?",
                 (rs,n)->rs.getLong(1),status,status,status,status,mine,actor.getId(),search,(page-1)*12L);
-        return new PageData<>(ids.stream().map(id -> view(id,false)).toList(),page,count==null?0:count,Math.max(1,(int)Math.ceil((count==null?0:count)/12.0)));
+        return new PageData<>(ids.stream().map(id -> view(id,false,false)).toList(),page,count==null?0:count,Math.max(1,(int)Math.ceil((count==null?0:count)/12.0)));
     }
 
     @Transactional(readOnly=true)
@@ -168,7 +168,7 @@ public class OfficeTransferService {
         Account actor=access.require(user);
         Map<String,Object> row=row(id);
         if (actor.getRole()!=APPROVER && actor.getRole()!=MANAGER && number(row,"requested_by")!=actor.getId()) throw bad("Không có quyền xem yêu cầu này.");
-        return view(id,true);
+        return view(id,true,canViewOriginals(actor));
     }
 
     @Transactional
@@ -212,7 +212,7 @@ public class OfficeTransferService {
                 "Yêu cầu chuyển giao bài đăng \"" + post.getTitle() + "\" đã kết thúc. Lý do: " + request.reason(),
                 "/van-phong/chuyen-giao/" + id,true);
         }
-        return view(id,true);
+        return view(id,true,canViewOriginals(actor));
     }
 
     private Long receive(Post post,Account actor,TransferDecision request,List<MultipartFile> files,List<MultipartFile> publicImages) {
@@ -298,7 +298,8 @@ public class OfficeTransferService {
 
         if (newImages.isEmpty() && existing.stream().map(PostImage::getId).toList().equals(keptIds)) return;
         var removed = existing.stream().filter(image -> !kept.contains(image.getId()))
-            .map(PostImage::getStorageKey).filter(Objects::nonNull).toList();
+            .flatMap(image -> java.util.stream.Stream.of(image.getStorageKey(), image.getOriginalStorageKey()))
+            .filter(key -> key != null && !key.isBlank()).distinct().toList();
         var uploaded = new ArrayList<String>();
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override public void afterCompletion(int status) {
@@ -331,18 +332,24 @@ public class OfficeTransferService {
         }
     }
 
-    private IntakePost intakePost(Post post) {
-        return new IntakePost(post.getTitle(),post.getDescription(),post.getCategory().getCategoryId(),
-            post.getCategory().getName(),post.getUpdatedAt(),post.getImages().stream()
-                .map(image -> new IntakePostImage(image.getId(),images.readUrl(image.getStorageKey(),image.getImageUrl()))).toList());
+    private boolean canViewOriginals(Account actor) {
+        return actor.getRole()==APPROVER || actor.getRole()==MANAGER;
     }
 
-    private IntakePost originalPost(long transferId, Map<String,Object> transfer) {
+    private IntakePost intakePost(Post post, boolean canViewOriginals) {
+        return new IntakePost(post.getTitle(),post.getDescription(),post.getCategory().getCategoryId(),
+            post.getCategory().getName(),post.getUpdatedAt(),post.getImages().stream()
+                .map(image -> new IntakePostImage(image.getId(),images.readUrl(image.getStorageKey(),image.getImageUrl()),
+                    canViewOriginals ? images.readUrl(image.getOriginalStorageKey(),null) : null)).toList());
+    }
+
+    private IntakePost originalPost(long transferId, Map<String,Object> transfer, boolean canViewOriginals) {
         if (transfer.get("original_post_title") == null) return null;
         var photos = jdbc.query("""
-            select post_image_id,storage_key,image_url from office_transfer_post_image where transfer_id=?
+            select post_image_id,storage_key,image_url,original_storage_key from office_transfer_post_image where transfer_id=?
             order by sort_order,post_image_id
-            """,(row,index) -> new IntakePostImage(row.getLong(1),images.readUrl(row.getString(2),row.getString(3))),transferId);
+            """,(row,index) -> new IntakePostImage(row.getLong(1),images.readUrl(row.getString(2),row.getString(3)),
+                canViewOriginals ? images.readUrl(row.getString(4),null) : null),transferId);
         return new IntakePost((String)transfer.get("original_post_title"),(String)transfer.get("original_post_description"),
             number(transfer,"original_category_id"),(String)transfer.get("original_category_name"),null,photos);
     }
@@ -382,7 +389,7 @@ public class OfficeTransferService {
     private Map<String,Object> row(long id) { return jdbc.queryForList("select * from office_transfer where transfer_id=?",id).stream().findFirst().orElseThrow(()->bad("Không tìm thấy yêu cầu chuyển giao.")); }
     private Post lock(long id) { Post p=posts.findForClaimUpdate(id).orElseThrow(()->bad("Không tìm thấy bài đăng.")); em.refresh(p,LockModeType.PESSIMISTIC_WRITE);return p; }
     private long handoverCount(long postId) { return jdbc.queryForObject("select count(*) from p2p_handover h join claim c on c.claim_id=h.claim_id where c.post_id=?",Long.class,postId); }
-    private TransferView view(long id, boolean includePostDetails) {
+    private TransferView view(long id, boolean includePostDetails, boolean canViewOriginals) {
         Map<String,Object> t=row(id); Post p=posts.findById(number(t,"post_id")).orElseThrow();
         Long receiptId=t.get("item_receipt_id")==null ? null : number(t,"item_receipt_id");
         ItemReceipt receipt=receiptId==null ? null : receipts.findById(receiptId).orElse(null);
@@ -395,7 +402,8 @@ public class OfficeTransferService {
                     .filter(i->i.getStorageKey()!=null && i.getStorageKey().startsWith("receipts/intake/"))
                     .map(i->images.readUrl(i.getStorageKey(),i.getImageUrl())).toList(),
                 receipt==null?null:receipt.getItemSummary(),receipt==null?null:receipt.getConditionAtReceipt(),
-                includePostDetails ? intakePost(p) : null,includePostDetails ? originalPost(id,t) : null);
+                includePostDetails ? intakePost(p,canViewOriginals) : null,
+                includePostDetails ? originalPost(id,t,canViewOriginals) : null);
     }
     private IntakeAppointment intakeAppointment(long id) {
         return jdbc.query("select * from office_intake_appointment where transfer_id=? order by appointment_id desc limit 1",(rs,n)->

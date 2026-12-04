@@ -1,5 +1,6 @@
 import { useEffect, useRef, useId } from "react";
 import { X } from "lucide-react";
+import ImagePreviewGallery from "@/components/common/ImagePreviewGallery";
 import { labels } from "../format";
 export function Badge({ value }) {
   return (
@@ -19,25 +20,11 @@ export function Empty({ children }) {
   return <div className="rr-empty">{children}</div>;
 }
 export function Gallery({ images = [] }) {
-  return images.length ? (
-    <div className="rr-gallery">
-      {images.map((image, i) => (
-        <a
-          key={image.evidence_id || i}
-          href={image.url}
-          target="_blank"
-          rel="noreferrer"
-          title="Mở ảnh gốc"
-        >
-          <img
-            src={image.url}
-            alt={image.original_name || "Ảnh bằng chứng"}
-            loading="lazy"
-          />
-        </a>
-      ))}
-    </div>
-  ) : null;
+  return <ImagePreviewGallery className="rr-gallery" title="Ảnh bằng chứng"
+    images={images.map((image, index) => ({
+      id: image.evidence_id ?? index, url: image.url, originalUrl: image.originalUrl,
+      name: image.original_name || `Ảnh bằng chứng ${index + 1}`,
+    }))} />;
 }
 export function Dialog({ title, children, onClose, busy = false }) {
   const ref = useRef(null),

@@ -99,7 +99,7 @@ export default function OfficeClaimForm({ counter = false }) {
   const phone = form.claimantPhone.trim();
   const phoneInvalid = Boolean(phone) && !/^(0|\+84)[0-9]{9,10}$/.test(phone);
   const change = (key, value) => setForm((f) => ({ ...f, [key]: value }));
-  const back = counter ? "/approver/office-claims" : "/van-phong/claims";
+  const back = counter ? "/approver/office-claims" : "/claim-cua-toi?view=sent";
   const isOwner = Boolean(selected.data?.isOwner || selected.data?.canEditOwnPost);
   const valid = selected.data && (counter || (
     selected.data.status === "OPEN" && selected.data.moderationStatus === "VISIBLE"

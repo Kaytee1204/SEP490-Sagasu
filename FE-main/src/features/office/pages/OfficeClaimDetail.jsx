@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { CalendarDays, Mail } from "lucide-react";
+import ImagePreviewGallery from "@/components/common/ImagePreviewGallery";
 import { officeApi } from "../api/officeApi";
 import { workflowApi } from "../api/workflowApi";
 import { date } from "../officeUtils";
@@ -118,21 +119,10 @@ export default function OfficeClaimDetail({ mine = false }) {
                       {claim.evidenceNote}
                     </div>
                   )}
-                  <div className="of-gallery">
-                    {claim.evidence.map((e) => (
-                      <a
-                        key={e.id}
-                        href={e.url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <img
-                          src={e.url}
-                          alt={e.originalName || "Ảnh bằng chứng"}
-                        />
-                      </a>
-                    ))}
-                  </div>
+                  <ImagePreviewGallery className="of-gallery" title="Ảnh bằng chứng sở hữu"
+                    images={claim.evidence.map((image, index) => ({
+                      id: image.id, url: image.url, name: image.originalName || `Ảnh bằng chứng ${index + 1}`,
+                    }))} />
                   {!claim.evidence.length && (
                     <p className="of-muted">
                       Hồ sơ này cung cấp căn cứ bằng chữ, không có ảnh đính kèm.
@@ -252,10 +242,6 @@ export default function OfficeClaimDetail({ mine = false }) {
 }
 
 function AppealGallery({ images }) {
-  if (!images.length) return null;
-  return <div className="of-gallery">
-    {images.map(image => image.url && <a key={image.id} href={image.url} target="_blank" rel="noreferrer">
-      <img src={image.url} alt={image.name || "Ảnh bằng chứng"} loading="lazy" />
-    </a>)}
-  </div>;
+  return <ImagePreviewGallery className="of-gallery" title="Ảnh bằng chứng tranh chấp"
+    images={images.map((image, index) => ({ ...image, name: image.name || `Ảnh bằng chứng ${index + 1}` }))} />;
 }

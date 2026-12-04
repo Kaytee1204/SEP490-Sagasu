@@ -60,13 +60,15 @@ public class ApproverReceiptController {
     @PostMapping(value = "/draft", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(
             summary = "[9.3] Tạo mới biên bản tiếp nhận dạng nháp (DRAFT) kèm hình ảnh",
-            description = "Lưu nháp biên bản tiếp nhận tài sản thất lạc tại quầy kèm ảnh minh chứng. Phần 'data' chứa JSON, phần 'files' chứa ảnh đính kèm."
+            description = "Phần 'data' chứa JSON, 'files' chứa ảnh dùng để đăng. Với ảnh đã che, gửi thêm 'originalFiles' và vị trí tương ứng (tính từ 0) trong 'originalImageIndexes'."
     )
     public ResponseEntity<ApiResponse<ReceiptDto>> create(
             @Parameter(description = "Thông tin biên bản tiếp nhận dạng JSON") @Valid @RequestPart("data") SaveReceiptRequest request,
             @Parameter(description = "Danh sách ảnh minh chứng tài sản") @RequestPart(value = "files", required = false) List<MultipartFile> files,
+            @RequestPart(value = "originalFiles", required = false) List<MultipartFile> originalFiles,
+            @RequestParam(value = "originalImageIndexes", required = false) List<Integer> originalImageIndexes,
             @Parameter(hidden = true) @AuthenticationPrincipal CustomUserDetails user) {
-        return ResponseEntity.status(201).body(ApiResponse.ok("Đã lưu phiếu nháp", service.create(request, files, user)));
+        return ResponseEntity.status(201).body(ApiResponse.ok("Đã lưu phiếu nháp", service.create(request, files, originalFiles, originalImageIndexes, user)));
     }
 
     @PutMapping(value = "/{id}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -78,8 +80,10 @@ public class ApproverReceiptController {
             @PathVariable long id,
             @Parameter(description = "Thông tin biên bản cập nhật dạng JSON") @Valid @RequestPart("data") SaveReceiptRequest request,
             @Parameter(description = "Danh sách ảnh minh chứng cập nhật") @RequestPart(value = "files", required = false) List<MultipartFile> files,
+            @RequestPart(value = "originalFiles", required = false) List<MultipartFile> originalFiles,
+            @RequestParam(value = "originalImageIndexes", required = false) List<Integer> originalImageIndexes,
             @Parameter(hidden = true) @AuthenticationPrincipal CustomUserDetails user) {
-        return ApiResponse.ok("Đã lưu thay đổi", service.update(id, request, files, user));
+        return ApiResponse.ok("Đã lưu thay đổi", service.update(id, request, files, originalFiles, originalImageIndexes, user));
     }
 
     @PostMapping("/{id}/submit")

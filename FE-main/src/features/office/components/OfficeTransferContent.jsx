@@ -2,6 +2,7 @@ import "../PersonalOffice.css";
 import { useState } from "react";
 import { CalendarDays, CheckCircle2, Package, XCircle } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import ImagePreviewGallery from "@/components/common/ImagePreviewGallery";
 import { officeApi } from "../api/officeApi";
 import { workflowApi } from "../api/workflowApi";
 import useLoad from "../hooks/useLoad";
@@ -94,7 +95,9 @@ export default function OfficeTransferContent({ id, mine, openSchedule, onClose,
         </div>
       )}
       <details open={mine || undefined} className="of-transfer-description"><summary>Thông tin và ảnh đồ vật</summary><p className="of-prose">{transfer.description}</p>
-      <div className="of-gallery">{transfer.images.map((url, i) => <a href={url} target="_blank" rel="noreferrer" key={url}><img src={url} alt={`Đồ cần tiếp nhận, ảnh ${i + 1}`} /></a>)}</div>
+      <ImagePreviewGallery className="of-gallery" title="Ảnh đồ cần tiếp nhận"
+        images={(transfer.currentPost?.images || transfer.images.map((url, index) => ({ id: index, url })))
+          .map((image, index) => ({ ...image, name: `Ảnh đồ cần tiếp nhận ${index + 1}` }))} />
       </details>
       {!pending ? <>
         {transfer.reason && <div className="of-reason"><strong>Lý do:</strong><p className="of-prose">{transfer.reason}</p></div>}
@@ -105,7 +108,9 @@ export default function OfficeTransferContent({ id, mine, openSchedule, onClose,
           <div><dt>Tình trạng tài sản khi tiếp nhận</dt><dd className="of-prose">{transfer.receiptCondition || "Chưa ghi nhận"}</dd></div>
         </dl>}
         {transfer.receiptId && <section><h3>Ảnh khi văn phòng tiếp nhận</h3>
-          {transfer.receiptEvidence?.length ? <div className="of-gallery">{transfer.receiptEvidence.map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer"><img src={url} alt={`Ảnh tiếp nhận ${i+1}`} /></a>)}</div> : <p className="of-muted">Phiếu cũ chưa lưu ảnh tiếp nhận riêng.</p>}
+          {transfer.receiptEvidence?.length ? <ImagePreviewGallery className="of-gallery" title="Ảnh tiếp nhận"
+            images={transfer.receiptEvidence.map((url, index) => ({ id: index, url, name: `Ảnh tiếp nhận ${index + 1}` }))} />
+            : <p className="of-muted">Phiếu cũ chưa lưu ảnh tiếp nhận riêng.</p>}
         </section>}
         {mine && <div className="of-actions"><button className="of-button" onClick={() => guard()}>Đóng</button></div>}
       </> : <>

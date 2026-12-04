@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
+import ImagePreviewGallery from "@/components/common/ImagePreviewGallery";
 import { officeApi } from "../api/officeApi";
 import { date } from "../officeUtils";
 import useLoad from "../hooks/useLoad";
@@ -68,16 +69,12 @@ export default function StaffPostDetail() {
                       </button>
                     </div>
                   )}
-                  <div className="of-gallery">
-                    {post.images.map((src, i) => {
-                      const displaySrc = showOriginal && post.originalImages?.[i] ? post.originalImages[i] : src;
-                      return (
-                        <a key={`${displaySrc}-${i}`} href={displaySrc} target="_blank" rel="noreferrer">
-                          <img src={displaySrc} alt={`Ảnh đồ vật ${i + 1}`} />
-                        </a>
-                      );
-                    })}
-                  </div>
+                  <ImagePreviewGallery className="of-gallery" title="Ảnh đồ vật"
+                    images={post.images.map((url, index) => ({
+                      id: index,
+                      url: (showOriginal && post.originalImages?.[index]) || url,
+                      name: `${showOriginal && post.originalImages?.[index] ? "Ảnh gốc" : "Ảnh đồ vật"} ${index + 1}`,
+                    }))} />
                   <h2>Nội dung bài đăng</h2>
                   <p className="of-prose">{post.description}</p>
                 </section>

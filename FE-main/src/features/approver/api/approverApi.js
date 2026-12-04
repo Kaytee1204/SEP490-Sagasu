@@ -1,9 +1,17 @@
 import apiClient from '@/services/apiClient';
 
-function multipart(data, files) {
+function multipart(data, images) {
   const form = new FormData();
   form.append('data', new Blob([JSON.stringify(data)], { type: 'application/json' }));
-  files.forEach((file) => form.append('files', file));
+  const indexes = [];
+  images.forEach((image, index) => {
+    form.append('files', image.file);
+    if (image.redacted) {
+      form.append('originalFiles', image.originalFile);
+      indexes.push(index);
+    }
+  });
+  if (indexes.length) form.append('originalImageIndexes', indexes.join(','));
   return form;
 }
 

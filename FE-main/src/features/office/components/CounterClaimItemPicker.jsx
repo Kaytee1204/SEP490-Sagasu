@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Package, Plus } from "lucide-react";
+import ImagePreviewGallery from "@/components/common/ImagePreviewGallery";
 import { officeApi } from "../api/officeApi";
 import useLoad from "../hooks/useLoad";
 import { date } from "../officeUtils";
@@ -23,6 +24,8 @@ function ItemPreview({ item }) {
         <div><dt>Nơi lưu giữ</dt><dd>{item.storageLocation || "—"}</dd></div>
         <div><dt>Thời điểm tiếp nhận</dt><dd>{date(item.receivedAt)}</dd></div>
       </dl>
+      <ImagePreviewGallery className="of-gallery" title="Ảnh bài đăng"
+        images={(item.images || []).map((image, index) => ({ ...image, name: `Ảnh bài đăng ${index + 1}` }))} />
       {item.description && <div className="of-counter-claim-description">
         <h4>Mô tả bài đăng</h4>
         <p className="of-prose">{item.description}</p>

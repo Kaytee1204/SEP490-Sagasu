@@ -18,6 +18,13 @@ export const receiptDate = (value) => value ? new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
 }).format(new Date(value)) : '—';
 
+export function receiptPreviewImages(images) {
+  return images.flatMap((image, index) => [
+    { id: image.id, url: image.url, name: `${image.originalUrl ? 'Ảnh đã che' : 'Ảnh đồ vật'} ${index + 1}` },
+    ...(image.originalUrl ? [{ id: `original-${image.id}`, url: image.originalUrl, name: `Ảnh gốc ${index + 1}` }] : []),
+  ]);
+}
+
 // datetime-local is explicitly shown as Vietnam time, independent of browser timezone.
 export function vietnamInput(value) {
   if (!value) return '';

@@ -615,9 +615,6 @@
   overflow-x: auto;
   margin-bottom: 20px;
 }
-.of-gallery a {
-  flex-shrink: 0;
-}
 .of-gallery img {
   width: 160px;
   height: 140px;

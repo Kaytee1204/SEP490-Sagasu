@@ -114,10 +114,14 @@ public class OfficeManagementService {
             originalImages);
     }
     public ReceiptView receiptView(ItemReceipt r) {
+        return receiptView(r, null);
+    }
+    private ReceiptView receiptView(ItemReceipt r, String thumbnailUrl) {
         return new ReceiptView(r.getId(),r.getReceiptCode(),r.getPostId(),r.getTitle(),r.getStatus(),r.getConditionAtReceipt(),
             r.getStorageLocation()==null?null:r.getStorageLocation().getCode()+" · "+r.getStorageLocation().getName(),
             r.getStorageLocation()==null?null:r.getStorageLocation().getId(),person(r.getReceivedBy()),r.getReceivedAt(),
-            r.getFinderName(),r.getFinderContact(),r.getItemSummary());
+            r.getFinderName(),r.getFinderContact(),r.getItemSummary(),
+            r.getCategory()==null?null:r.getCategory().getName(),thumbnailUrl);
     }
     @Transactional(readOnly=true)
     public PageData<ReceiptView> stored(int page,String q,Long locationId,CustomUserDetails user) {
@@ -130,7 +134,14 @@ public class OfficeManagementService {
             if(locationId!=null) p.add(root.get("storageLocation").get("id").in(ids));
             return cb.and(p.toArray(Predicate[]::new));
         },page(page));
-        return result(data,data.stream().map(this::receiptView).toList());
+        var thumbnails = new HashMap<Long, String>();
+        if (!data.isEmpty()) {
+            var receiptIds = data.stream().map(ItemReceipt::getId).toList();
+            for (var photo : receipts.findStoredReceiptThumbnails(receiptIds)) {
+                thumbnails.put(photo.getReceiptId(),storage.readUrl(photo.getStorageKey(),photo.getImageUrl()));
+            }
+        }
+        return result(data,data.stream().map(receipt -> receiptView(receipt,thumbnails.get(receipt.getId()))).toList());
     }
     @Transactional(readOnly=true)
     public List<LocationView> locations(CustomUserDetails user) {
