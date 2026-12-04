@@ -114,14 +114,34 @@ class MultimodalVectorIndex:
 
     @staticmethod
     def _extract_author_key(item: Dict[str, Any]) -> str:
-        """Chuẩn hóa khóa định danh người đăng (ưu tiên authorId, fallback authorName) để chặn tự so sánh."""
+        """Chuẩn hóa khóa định danh người đăng (ưu tiên authorId / accountId, fallback authorName) để chặn tự so sánh."""
         aid = item.get("authorId")
+        if aid is None or not str(aid).strip():
+            aid = item.get("accountId")
         if aid is not None and str(aid).strip():
             return f"id:{str(aid).strip()}"
         aname = (item.get("authorName") or "").strip().lower()
         if aname:
             return f"name:{aname}"
         return ""
+
+    @staticmethod
+    def _is_same_author_item(source_item: Dict[str, Any], cand_item: Dict[str, Any]) -> bool:
+        src_ids = {
+            str(v).strip()
+            for v in (source_item.get("authorId"), source_item.get("accountId"))
+            if v is not None and str(v).strip()
+        }
+        cand_ids = {
+            str(v).strip()
+            for v in (cand_item.get("authorId"), cand_item.get("accountId"))
+            if v is not None and str(v).strip()
+        }
+        if src_ids and cand_ids:
+            return not src_ids.isdisjoint(cand_ids)
+        s_key = MultimodalVectorIndex._extract_author_key(source_item)
+        c_key = MultimodalVectorIndex._extract_author_key(cand_item)
+        return bool(s_key and c_key and s_key == c_key)
 
     @staticmethod
     def _extract_image_urls(item: Dict[str, Any]) -> List[str]:
@@ -375,6 +395,8 @@ class MultimodalVectorIndex:
             return []
 
         mask = (post_types == opposite_type)
+        if src_author_key and len(author_keys) == len(post_types):
+            mask = mask & (author_keys != src_author_key)
 
         valid_indices = np.flatnonzero(mask)
         if len(valid_indices) == 0:
@@ -472,11 +494,19 @@ class MultimodalVectorIndex:
                         continue
                     if (cand_meta.get("postType") or "").strip().upper() != opposite_type:
                         continue
+                    if self._is_same_author_item(source_item, cand_meta):
+                        continue
                     hit_counter[pid] += 1
             for pid, _ in hit_counter.most_common(top_k_per_channel):
                 recalled_ids.add(pid)
 
-        candidates = [self.posts[pid] for pid in recalled_ids if pid in self.posts]
+        candidates = [
+            self.posts[pid]
+            for pid in recalled_ids
+            if pid in self.posts
+            and pid != src_id_str
+            and not self._is_same_author_item(source_item, self.posts[pid])
+        ]
         recall_ms = (time.perf_counter() - t0) * 1000.0
 
         telemetry = {

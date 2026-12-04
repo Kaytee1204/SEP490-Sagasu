@@ -202,6 +202,41 @@ class PostServiceTest {
         assertEquals(null, strangerView.images().getFirst().originalUrl());
     }
 
+    @Test
+    void smartMatchService_neverReturnsPostsFromSameAuthorInAiOrFallbackMode() {
+        var storage = mock(com.example.base.storage.ImageStorage.class);
+        SmartMatchService smartMatch = new SmartMatchService(posts, storage, null);
+        ReflectionTestUtils.setField(smartMatch, "aiServiceUrl", "http://127.0.0.1:1"); // force fallback
+
+        Account sameUser = account(5L);
+        Account otherUser = account(9L);
+        Category walletCat = category(3L, "Ví / Bóp");
+
+        Post lostSource = Post.lost(sameUser, walletCat, "Mất ví da Pedro màu đen",
+                "Ví da nam màu đen rơi ở thư viện", "Thư viện tầng 2", OffsetDateTime.now().minusHours(4));
+        ReflectionTestUtils.setField(lostSource, "id", 100L);
+
+        Post ownFound = Post.found(sameUser, walletCat, "Mất ví da Pedro màu đen",
+                "Ví da nam màu đen rơi ở thư viện", "Thư viện tầng 2", OffsetDateTime.now().minusHours(3), "P2P", null);
+        ReflectionTestUtils.setField(ownFound, "id", 101L);
+
+        Post otherFound = Post.found(otherUser, walletCat, "Nhặt được ví da Pedro màu đen",
+                "Ví da nam màu đen nhặt ở thư viện", "Thư viện tầng 2", OffsetDateTime.now().minusHours(2), "P2P", null);
+        ReflectionTestUtils.setField(otherFound, "id", 102L);
+
+        when(posts.findVisibleDetail(100L)).thenReturn(Optional.of(lostSource));
+        when(posts.findAllCandidateIdsForCrossMatching(eq("FOUND"), eq(100L), eq(5L), any()))
+                .thenReturn(List.of(101L, 102L));
+        when(posts.findVisibleByIds(List.of(101L, 102L))).thenReturn(List.of(ownFound, otherFound));
+
+        var matches = smartMatch.findSmartMatches(100L, 5L, AccountRole.USER);
+
+        assertFalse(matches.stream().anyMatch(m -> m.getId().equals(101L)),
+                "Bài FOUND của chính chủ bài tuyệt đối không được xuất hiện trong kết quả AI Smart Match");
+        assertTrue(matches.stream().anyMatch(m -> m.getId().equals(102L)),
+                "Bài FOUND tương tự của người dùng khác vẫn được gợi ý bình thường");
+    }
+
     private static Account account(Long id) {
         Account a = new Account();
         a.setId(id);
