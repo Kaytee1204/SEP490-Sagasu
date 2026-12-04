@@ -1,12 +1,13 @@
 import React from 'react';
 import { Camera, Shield, ShieldCheck, X } from 'lucide-react';
-import { IMAGE_ACCEPT, IMAGE_FORMATS } from '@/utils/imageUploads';
+import { IMAGE_ACCEPT, IMAGE_FORMATS, formatFileSizeMb } from '@/utils/imageUploads';
 import ImageUploadButton from '@/components/common/ImageUploadButton';
 
 export default function StepImagesUpload({
   images,
   imageNames = [],
   redactedFlags = [],
+  totalBytes = 0,
   fileInputRef,
   onUpload,
   onRemove,
@@ -15,7 +16,14 @@ export default function StepImagesUpload({
   disabled = false,
 }) {
   if (compact) return <div className="post-upload-compact">
-    <div className="post-upload-heading"><span>Hình ảnh <span style={{ color: '#dc2626' }}>*</span> ({images.length}/5)</span><small>Bắt buộc tối thiểu 1 ảnh · {IMAGE_FORMATS} · tối đa 5 MB/ảnh</small></div>
+    <div className="post-upload-heading">
+      <span>Hình ảnh <span style={{ color: '#dc2626' }}>*</span> ({images.length}/5)</span>
+      <small>
+        {totalBytes > 0
+          ? `Đã chọn ${formatFileSizeMb(totalBytes)} / 25 MB · Tối đa 5 MB/ảnh`
+          : 'Bắt buộc tối thiểu 1 ảnh · Tối đa 5 MB/ảnh (tổng không quá 25 MB)'}
+      </small>
+    </div>
     <div className="post-upload-strip">
       {images.map((src, index) => {
         const isRedacted = Boolean(redactedFlags[index]);

@@ -10,6 +10,7 @@ import PostTypeSelector from '../components/post/PostTypeSelector';
 import PostSubmitResultDialog from '../components/post/PostSubmitResultDialog';
 import { getPostCategories, createLostPost, createFoundPost } from '../api/postApi';
 import useImageUploads from '@/hooks/useImageUploads';
+import { POST_MAX_TOTAL_BYTES } from '@/utils/imageUploads';
 import ImageProcessingStatus from '@/components/common/ImageProcessingStatus';
 import ImageRedactModal from '@/components/common/ImageRedactModal';
 
@@ -181,6 +182,12 @@ function PostComposer() {
     try {
       const prepared = await prepare(files);
       if (!prepared) return;
+      const existingBytes = images.reduce((sum, item) => sum + (item.file?.size || 0), 0);
+      const addedBytes = prepared.reduce((sum, file) => sum + (file?.size || 0), 0);
+      if (existingBytes + addedBytes > POST_MAX_TOTAL_BYTES) {
+        setError('Tổng dung lượng các ảnh vượt quá 25 MB. Vui lòng chọn ảnh nhẹ hơn hoặc bỏ bớt ảnh.');
+        return;
+      }
       const added = prepared.map(file => ({
         file,
         originalFile: file,
@@ -230,6 +237,8 @@ function PostComposer() {
     if (!formData.itemName.trim() || !formData.description.trim() || !formData.location.trim()
       || !formData.categoryId || !formData.date || !formData.time) return 'Vui lòng nhập đầy đủ thông tin.';
     if (!images.length) return 'Vui lòng tải lên ít nhất 1 hình ảnh cho bài đăng.';
+    const totalSelectedBytes = images.reduce((sum, item) => sum + (item.file?.size || 0), 0);
+    if (totalSelectedBytes > POST_MAX_TOTAL_BYTES) return 'Tổng dung lượng các ảnh vượt quá 25 MB. Vui lòng chọn ảnh nhẹ hơn hoặc bỏ bớt ảnh.';
     const timestamp = new Date(`${formData.date}T${formData.time}:00+07:00`).getTime();
     if (!Number.isFinite(timestamp) || timestamp > Date.now()) return 'Thời gian xảy ra không được ở tương lai (giờ Việt Nam).';
     if (!categories?.some(category => String(category.id) === formData.categoryId)) return 'Vui lòng chọn danh mục hợp lệ.';
@@ -317,6 +326,7 @@ function PostComposer() {
                 images={review.images}
                 imageNames={images.map(image => image.file.name)}
                 redactedFlags={images.map(image => Boolean(image.redacted))}
+                totalBytes={images.reduce((sum, image) => sum + (image.file?.size || 0), 0)}
                 fileInputRef={fileInputRef}
                 onUpload={upload}
                 onRemove={remove}

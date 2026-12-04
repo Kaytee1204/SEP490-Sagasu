@@ -1,8 +1,17 @@
 export const IMAGE_ACCEPT = '.jpg,.jpeg,.jfif,.png,.webp,.heic,.heif,image/jpeg,image/png,image/webp,image/heic,image/heif';
 export const IMAGE_FORMATS = 'JPG/JPEG/JFIF, PNG, WebP, HEIC/HEIF';
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const IMAGE_COMPRESS_TARGET_BYTES = 2 * 1024 * 1024;
+export const POST_MAX_TOTAL_BYTES = 25 * 1024 * 1024;
+export const REQUEST_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const MAX_PIXELS = 20_000_000;
 const preparedImages = new WeakMap();
+
+export function formatFileSizeMb(bytes) {
+  if (!bytes || bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  return mb < 0.1 ? '0.1 MB' : `${mb.toFixed(1)} MB`;
+}
 
 async function imageFormat(file) {
   const bytes = new Uint8Array(await file.slice(0, 64).arrayBuffer());
@@ -86,10 +95,17 @@ export async function prepareImageFiles(files, { maxBytes = IMAGE_MAX_BYTES, all
       pending = (async () => {
         const format = await imageFormat(file);
         if (format === 'jpeg' || format === 'png') {
+          if (file.size > IMAGE_COMPRESS_TARGET_BYTES && typeof createImageBitmap === 'function') {
+            try {
+              return await convertImage(file, format, Math.min(maxBytes, IMAGE_COMPRESS_TARGET_BYTES));
+            } catch {
+              // Fallback giữ nguyên tệp hợp lệ nếu môi trường trình duyệt không nén lại được
+            }
+          }
           const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png';
           return imageFile(new Blob([file], { type: mime }), file, format === 'jpeg' ? 'jpg' : 'png');
         }
-        return convertImage(file, format, maxBytes);
+        return convertImage(file, format, Math.min(maxBytes, IMAGE_COMPRESS_TARGET_BYTES));
       })();
       preparedImages.set(file, pending);
     }
@@ -108,17 +124,25 @@ export async function prepareImageFiles(files, { maxBytes = IMAGE_MAX_BYTES, all
 
 export async function prepareImageFormData(form) {
   const prepared = new FormData();
+  let totalImageBytes = 0;
   for (const [name, value] of form.entries()) {
-    const image = value instanceof Blob && (name === 'images' || value.type.startsWith('image/') ||
+    const image = value instanceof Blob && (name === 'images' || name === 'originalImages' || value.type.startsWith('image/') ||
       /\.(jpe?g|jfif|png|webp|heic|heif)$/i.test(value.name || ''));
     if (image) {
       try {
         // Cover restored drafts and selections retained across a frontend update, too.
         const [file] = await prepareImageFiles([value], { maxBytes: Math.max(IMAGE_MAX_BYTES, value.size) });
+        totalImageBytes += file.size;
+        if (totalImageBytes > REQUEST_MAX_TOTAL_BYTES) {
+          const limitErr = new Error('Tổng dung lượng ảnh tải lên quá lớn (vượt quá giới hạn cho phép). Vui lòng chọn ảnh nhẹ hơn hoặc bỏ bớt ảnh.');
+          limitErr.status = 400;
+          limitErr.code = 'TOTAL_UPLOAD_TOO_LARGE';
+          throw limitErr;
+        }
         prepared.append(name, file, file.name);
       } catch (problem) {
-        problem.status = 400;
-        problem.code = 'IMAGE_PREPARATION_FAILED';
+        problem.status = problem.status || 400;
+        problem.code = problem.code || 'IMAGE_PREPARATION_FAILED';
         throw problem;
       }
     } else if (value instanceof Blob) prepared.append(name, value, value.name || 'blob');

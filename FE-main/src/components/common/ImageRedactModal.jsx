@@ -363,24 +363,38 @@ export default function ImageRedactModal({
     setSaving(true);
     setErrorMsg('');
     try {
+      const maxExportDim = 2048;
+      const exportScale = Math.min(1, maxExportDim / Math.max(img.naturalWidth, img.naturalHeight));
+      const outW = Math.max(1, Math.round(img.naturalWidth * exportScale));
+      const outH = Math.max(1, Math.round(img.naturalHeight * exportScale));
+
       const out = document.createElement('canvas');
-      out.width = img.naturalWidth;
-      out.height = img.naturalHeight;
+      out.width = outW;
+      out.height = outH;
       const ctx = out.getContext('2d');
-      ctx.drawImage(img, 0, 0, out.width, out.height);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.drawImage(img, 0, 0, outW, outH);
       for (const op of ops) {
-        applyOperationToContext(ctx, img, op, out.width, out.height);
+        applyOperationToContext(ctx, img, op, outW, outH);
       }
 
-      const outType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-      const blob = await new Promise((resolve, reject) => {
-        out.toBlob(
-          (b) => (b ? resolve(b) : reject(new Error('Không thể xuất ảnh đã che.'))),
-          outType,
-          0.92,
-        );
-      });
-      const redactedFile = new File([blob], file.name || 'redacted.jpg', {
+      const outType = 'image/jpeg';
+      const encodeJpeg = (quality) =>
+        new Promise((resolve, reject) => {
+          out.toBlob(
+            (b) => (b ? resolve(b) : reject(new Error('Không thể xuất ảnh đã che.'))),
+            outType,
+            quality,
+          );
+        });
+
+      let blob = await encodeJpeg(0.86);
+      if (blob.size > 2 * 1024 * 1024) {
+        blob = await encodeJpeg(0.74);
+      }
+      const baseName = (file.name || 'redacted').replace(/\.[^.]+$/, '') || 'redacted';
+      const redactedFile = new File([blob], `${baseName}.jpg`, {
         type: outType,
         lastModified: Date.now(),
       });
@@ -411,9 +425,9 @@ export default function ImageRedactModal({
               <Shield size={18} />
             </span>
             <div className="min-w-0">
-              <h3 className="text-sm font-bold text-slate-900 sm:text-base">Che thông tin nhạy cảm trên ảnh</h3>
+              <h3 className="text-sm font-bold text-slate-900 sm:text-base">Che thông tin cá nhân trên ảnh</h3>
               <p className="text-[11px] leading-snug text-slate-500 sm:text-xs">
-                Người dùng thường chỉ thấy ảnh đã che. Chỉ Quản trị viên, Quản lý và Nhân viên văn phòng mới xem được cả ảnh gốc và ảnh đã che.
+                Người khác chỉ thấy ảnh đã che. Bạn và quản lý vẫn xem lại được ảnh gốc.
               </p>
             </div>
           </div>

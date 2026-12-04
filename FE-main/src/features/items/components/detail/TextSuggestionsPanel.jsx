@@ -87,27 +87,27 @@ export default function TextSuggestionsPanel({ post, highlight = false }) {
     if (idx >= 0) setPreviewIndex(idx);
   };
 
-  const isLost = post?.postType === 'LOST';
-  const targetLabel = isLost ? 'đồ vật nhặt được' : 'tin báo mất đồ';
+  if (post?.postType !== 'LOST') return null;
+
   const newerCount = normalizedItems.filter((item) => item.newer).length;
 
   return (
     <section
       ref={sectionRef}
-      aria-label="Bài đăng tương tự"
+      aria-label="Gợi ý đồ nhặt được tương tự"
       className={`container mt-6 rounded-2xl border bg-white p-4 shadow-xs transition sm:p-5 ${
         highlight ? 'border-teal-500 ring-2 ring-teal-100' : 'border-slate-200'
       }`}
     >
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+      <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-bold text-slate-900">
-              Bài đăng tương tự
+              Đồ nhặt được có thể giống đồ của bạn
             </h2>
             {!loading && normalizedItems.length > 0 && (
               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                {normalizedItems.length}
+                {normalizedItems.length} bài
               </span>
             )}
             {!loading && newerCount > 0 && (
@@ -117,7 +117,7 @@ export default function TextSuggestionsPanel({ post, highlight = false }) {
             )}
           </div>
           <p className="mt-0.5 text-xs text-slate-500">
-            Lọc các bài {targetLabel} theo danh mục, tiêu đề và thời gian. Nhấn vào ảnh để xem nhanh.
+            Bấm vào ảnh để xem phóng to, hoặc bấm tiêu đề để mở bài đăng.
           </p>
         </div>
 
@@ -135,7 +135,7 @@ export default function TextSuggestionsPanel({ post, highlight = false }) {
       {loading && (
         <div className="flex items-center justify-center gap-2 py-6 text-sm text-slate-500">
           <LoaderCircle size={16} className="animate-spin text-teal-700" />
-          <span>Đang tìm bài đăng tương tự…</span>
+          <span>Đang tìm bài nhặt đồ tương tự…</span>
         </div>
       )}
 
@@ -148,10 +148,10 @@ export default function TextSuggestionsPanel({ post, highlight = false }) {
       {!loading && !error && normalizedItems.length === 0 && (
         <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-5 text-center">
           <p className="text-sm font-medium text-slate-700">
-            Chưa có bài {targetLabel} phù hợp lúc này.
+            Chưa có bài nhặt đồ nào tương tự lúc này.
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Các bài đăng mới có nội dung tương tự sẽ tự động hiển thị tại đây khi bạn xem lại bài.
+            Khi có người đăng tin nhặt đồ phù hợp, danh sách này sẽ tự cập nhật tại đây.
           </p>
         </div>
       )}

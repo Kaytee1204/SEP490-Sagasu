@@ -234,8 +234,8 @@ function PostDetail({ id, onRetry }) {
         </section>
       </div>
 
-      {/* Gợi ý bài đăng tương tự thuần Text (Danh mục + Tiêu đề + Mốc thời gian, không dùng AI) cho chủ bài */}
-      {isOwnPost && post.status === 'OPEN' && (
+      {/* Gợi ý bài nhặt được tương tự (không dùng AI) chỉ dành cho chủ bài báo mất đồ */}
+      {isOwnPost && post.postType === 'LOST' && post.status === 'OPEN' && (
         <TextSuggestionsPanel
           post={post}
           highlight={location.state?.fromCreate === true}

@@ -33,7 +33,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
     public ResponseEntity<ErrorResponse> handleUploadTooLarge(Exception ex) {
-        return ResponseEntity.status(413).body(new ErrorResponse("UPLOAD_413", "Tệp hoặc tổng yêu cầu vượt giới hạn tải lên"));
+        return ResponseEntity.status(413).body(new ErrorResponse("UPLOAD_413",
+                "Tổng dung lượng ảnh tải lên vượt quá giới hạn cho phép (tối đa 5 MB/ảnh, tổng không quá 25 MB). Vui lòng chọn ảnh nhẹ hơn."));
     }
 
     @ExceptionHandler({org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class,

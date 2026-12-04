@@ -55,12 +55,12 @@ export default function ItemGallery({
             fontSize: 12.5,
           }}
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '1 1 200px', lineHeight: 1.4, fontWeight: 600, color: showOriginal && currentHasOriginal ? '#92400e' : '#115e59' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '1 1 180px', lineHeight: 1.4, fontWeight: 600, color: showOriginal && currentHasOriginal ? '#92400e' : '#115e59' }}>
             <Shield size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
             <span>
               {showOriginal && currentHasOriginal
-                ? 'Đang xem ảnh gốc chưa che (Quản trị / Quản lý / Nhân viên)'
-                : 'Ảnh đã được che mờ thông tin nhạy cảm'}
+                ? 'Đang xem ảnh gốc (chỉ bạn và quản lý thấy)'
+                : 'Ảnh đã che thông tin cá nhân'}
             </span>
           </span>
           {hasAnyOriginal && (
@@ -83,7 +83,7 @@ export default function ItemGallery({
                 }}
               >
                 <EyeOff size={13} />
-                Ảnh đã che
+                Đã che
               </button>
               <button
                 type="button"

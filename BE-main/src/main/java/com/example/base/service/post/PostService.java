@@ -50,12 +50,17 @@ public class PostService {
     private ImageStorage imageStorage;
 
     private static final Pattern DIACRITICS = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
-    private static final Pattern NON_ALNUM = Pattern.compile("[^a-z0-9]+");
-    private static final Set<String> STOP_WORDS = Set.of(
-            "mat", "roi", "nhat", "duoc", "tim", "do", "vat", "o", "tai", "gan", "khu", "vuc",
-            "cua", "mot", "chiec", "cai", "bi", "co", "va", "voi", "trong", "tren", "duoi",
-            "can", "xin", "lai", "hom", "nay", "qua", "sang", "chieu", "toi", "luc", "ngay",
-            "minh", "em", "anh", "chi", "ban", "da", "dang", "cho", "de", "quen", "bo"
+    private static final Pattern NON_UNICODE_ALNUM = Pattern.compile("[^\\p{L}\\p{N}\\s]+");
+    private static final Set<String> UNICODE_STOP_WORDS = Set.of(
+            "mất", "rơi", "nhặt", "được", "tìm", "đồ", "vật", "ở", "tại", "gần", "khu", "vực",
+            "của", "một", "chiếc", "cái", "bị", "có", "và", "với", "trong", "trên", "dưới",
+            "cần", "xin", "lại", "hôm", "nay", "qua", "lúc", "ngày", "mình", "em", "chị",
+            "bạn", "đã", "đang", "cho", "để", "quên", "bỏ", "ai", "thấy", "nhờ", "giúp", "liên", "hệ"
+    );
+    private static final Set<String> ASCII_STOP_WORDS = Set.of(
+            "mat", "nhat", "duoc", "tim", "cua", "mot", "chiec", "cai", "va", "voi",
+            "trong", "tren", "duoi", "xin", "hom", "nay", "ngay", "minh", "ban", "dang",
+            "cho", "quen", "nho", "giup"
     );
 
     @Transactional(readOnly = true)
@@ -127,8 +132,8 @@ public class PostService {
     }
 
     /**
-     * Gợi ý bài đăng tương tự KHÔNG dùng AI: đối chiếu thuần text theo Danh mục, Tiêu đề và Mốc thời gian.
-     * Dành cho chủ sở hữu bài đăng (và Admin/Manager/Staff) xem ngay sau khi đăng hoặc các lần xem lại sau đó.
+     * Gợi ý bài đăng nhặt đồ (FOUND) tương tự KHÔNG dùng AI cho bài báo mất (LOST):
+     * đối chiếu Unicode có dấu + fallback không dấu trên Danh mục, Tiêu đề, Mô tả, Địa điểm và Thời gian.
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<TextSuggestionDto> findTextSuggestions(long postId, Long viewerId, AccountRole viewerRole) {
@@ -150,12 +155,16 @@ public class PostService {
             throw new AppException(ErrorCode.FORBIDDEN, "Chỉ chủ bài đăng mới được xem danh sách gợi ý của bài viết này.");
         }
 
-        String oppositeType = "LOST".equalsIgnoreCase(source.getPostType()) ? "FOUND" : "LOST";
+        // Chỉ gợi ý cho bài báo mất đồ (LOST) để tìm các bài nhặt được (FOUND), đảm bảo đúng luồng xác minh chủ sở hữu
+        if (!"LOST".equalsIgnoreCase(source.getPostType())) {
+            return List.of();
+        }
+
         Long sourceAuthorId = source.getCreatedBy() != null ? source.getCreatedBy().getId() : null;
         Long sourceAccountId = source.getAccount() != null ? source.getAccount().getId() : null;
 
         List<Long> candidateIds = posts.findAllCandidateIdsForCrossMatching(
-                oppositeType, postId, sourceAuthorId, PageRequest.of(0, 300)
+                "FOUND", postId, sourceAuthorId, PageRequest.of(0, 300)
         );
         if (candidateIds.isEmpty()) {
             return List.of();
@@ -167,69 +176,77 @@ public class PostService {
         }
 
         Long sourceCatId = source.getCategory() != null ? source.getCategory().getCategoryId() : null;
-        String sourceTitleNorm = normalizeVietnamese(source.getTitle());
-        Set<String> sourceTokens = extractKeywords(sourceTitleNorm);
+        TextProfile srcTitle = buildTextProfile(source.getTitle());
+        TextProfile srcContent = buildTextProfile(joinText(source.getTitle(), source.getDescription()));
+        TextProfile srcLocation = buildTextProfile(source.getLocationText());
         OffsetDateTime sourceEventAt = source.getEventAt();
         OffsetDateTime sourceCreatedAt = source.getCreatedAt();
-        boolean sourceIsLost = "LOST".equalsIgnoreCase(source.getPostType());
 
         List<TextSuggestionDto> suggestions = new ArrayList<>();
         for (Post cand : candidates) {
             if (Objects.equals(cand.getId(), source.getId())) continue;
+            if (!"FOUND".equalsIgnoreCase(cand.getPostType())) continue;
             if (sourceAccountId != null && cand.getAccount() != null && sourceAccountId.equals(cand.getAccount().getId())) continue;
             if (sourceAuthorId != null && cand.getCreatedBy() != null && sourceAuthorId.equals(cand.getCreatedBy().getId())) continue;
 
             List<String> reasons = new ArrayList<>();
             int score = 0;
 
-            // 1. Tiêu chí Danh mục (Category) - tối đa 35 điểm
+            // 1. Danh mục (Category) - tối đa 30 điểm
             Long candCatId = cand.getCategory() != null ? cand.getCategory().getCategoryId() : null;
             boolean sameCategory = sourceCatId != null && sourceCatId.equals(candCatId);
             if (sameCategory) {
-                score += 35;
+                score += 30;
                 reasons.add("Cùng danh mục");
             }
 
-            // 2. Tiêu chí Tiêu đề (Title) - tối đa 45 điểm
-            String candTitleNorm = normalizeVietnamese(cand.getTitle());
-            Set<String> candTokens = extractKeywords(candTitleNorm);
-            int titleScore = computeTitleSimilarityScore(sourceTitleNorm, candTitleNorm, sourceTokens, candTokens);
-            if (titleScore > 0) {
-                score += titleScore;
-                reasons.add("Khớp tiêu đề");
+            // 2. Nội dung Unicode (Tiêu đề + Mô tả) - tối đa 40 điểm, giảm phụ thuộc riêng vào tiêu đề
+            TextProfile candTitle = buildTextProfile(cand.getTitle());
+            TextProfile candContent = buildTextProfile(joinText(cand.getTitle(), cand.getDescription()));
+            int titleScore = computeUnicodeTextScore(srcTitle, candTitle, 28);
+            int fullContentScore = computeUnicodeTextScore(srcContent, candContent, 36);
+            int contentScore = Math.min(40, Math.max(titleScore, fullContentScore + (titleScore >= 12 ? 6 : 0)));
+            if (contentScore >= 8) {
+                score += contentScore;
+                reasons.add(titleScore >= 14 ? "Trùng tên đồ vật" : "Khớp mô tả");
             }
 
-            // Phải cùng danh mục HOẶC có từ khóa khớp tiêu đề mới coi là liên quan
-            if (!sameCategory && titleScore < 18) {
-                continue;
+            // 3. Địa điểm / khu vực (locationText) - tối đa 15 điểm
+            TextProfile candLocation = buildTextProfile(cand.getLocationText());
+            int locationScore = computeUnicodeTextScore(srcLocation, candLocation, 15);
+            if (locationScore >= 7) {
+                score += locationScore;
+                reasons.add("Gần khu vực");
             }
 
-            // 3. Tiêu chí Mốc thời gian (eventAt) - tối đa 20 điểm
+            // 4. Mốc thời gian (eventAt) - tối đa 15 điểm
+            int timeScore = 0;
             OffsetDateTime candEventAt = cand.getEventAt();
             if (sourceEventAt != null && candEventAt != null) {
                 long diffHours = Duration.between(sourceEventAt, candEventAt).toHours();
                 long absHours = Math.abs(diffHours);
-                // Nếu bài LOST mà bài FOUND nhặt trước lúc mất quá 7 ngày thì không tính điểm thời gian
-                boolean impossibleOrder = (sourceIsLost && diffHours < -168) || (!sourceIsLost && diffHours > 168);
-                if (!impossibleOrder) {
+                // Bỏ qua điểm thời gian nếu đồ nhặt trước lúc mất quá 7 ngày
+                if (diffHours >= -168) {
                     if (absHours <= 24) {
-                        score += 20;
-                        reasons.add("Trong vòng 24 giờ");
+                        timeScore = 15;
+                        reasons.add("Cùng ngày");
                     } else if (absHours <= 72) {
-                        score += 15;
-                        reasons.add("Trong vòng 3 ngày");
+                        timeScore = 12;
+                        reasons.add("Trong 3 ngày");
                     } else if (absHours <= 168) {
-                        score += 10;
-                        reasons.add("Trong vòng 7 ngày");
+                        timeScore = 8;
+                        reasons.add("Trong 7 ngày");
                     } else if (absHours <= 720) {
-                        score += 5;
-                        reasons.add("Trong vòng 30 ngày");
+                        timeScore = 4;
                     }
                 }
             }
+            score += timeScore;
 
-            // Ngưỡng tối thiểu để đảm bảo gợi ý có chất lượng (ví dụ: cùng danh mục + có khớp tiêu đề/thời gian gần)
-            if (score < 40) {
+            // Điều kiện liên quan: cùng danh mục kèm ít nhất 1 tín hiệu phụ, HOẶC nội dung khớp rõ ràng
+            boolean relevant = (sameCategory && (contentScore >= 8 || locationScore >= 7 || timeScore >= 8))
+                    || contentScore >= 18;
+            if (!relevant || score < 35) {
                 continue;
             }
 
@@ -268,48 +285,113 @@ public class PostService {
         return suggestions.size() > 8 ? suggestions.subList(0, 8) : suggestions;
     }
 
-    private static String normalizeVietnamese(String input) {
+    private record TextProfile(
+            String unicodeText,
+            String foldedText,
+            Set<String> unicodeTokens,
+            Set<String> foldedTokens
+    ) {}
+
+    private static String joinText(String first, String second) {
+        if (first == null || first.isBlank()) return second == null ? "" : second;
+        if (second == null || second.isBlank()) return first;
+        return first + " " + second;
+    }
+
+    private static String normalizeUnicode(String input) {
         if (input == null || input.isBlank()) return "";
-        String lower = input.toLowerCase(Locale.ROOT).replace('đ', 'd');
-        String decomposed = Normalizer.normalize(lower, Normalizer.Form.NFD);
-        String stripped = DIACRITICS.matcher(decomposed).replaceAll("");
-        return NON_ALNUM.matcher(stripped).replaceAll(" ").trim();
+        String nfc = Normalizer.normalize(input.toLowerCase(Locale.ROOT), Normalizer.Form.NFC);
+        return NON_UNICODE_ALNUM.matcher(nfc).replaceAll(" ").replaceAll("\\s+", " ").trim();
     }
 
-    private static Set<String> extractKeywords(String normalizedText) {
-        Set<String> tokens = new LinkedHashSet<>();
-        if (normalizedText == null || normalizedText.isBlank()) return tokens;
-        for (String token : normalizedText.split("\\s+")) {
-            if (token.length() >= 2 && !STOP_WORDS.contains(token)) {
-                tokens.add(token);
-            }
-        }
-        return tokens;
+    private static String foldDiacritics(String unicodeNormalized) {
+        if (unicodeNormalized == null || unicodeNormalized.isBlank()) return "";
+        String replaced = unicodeNormalized.replace('đ', 'd');
+        String decomposed = Normalizer.normalize(replaced, Normalizer.Form.NFD);
+        return DIACRITICS.matcher(decomposed).replaceAll("").replaceAll("\\s+", " ").trim();
     }
 
-    private static int computeTitleSimilarityScore(String srcNorm, String candNorm,
-                                                   Set<String> srcTokens, Set<String> candTokens) {
-        if (srcNorm.isEmpty() || candNorm.isEmpty()) return 0;
-        if (srcNorm.equals(candNorm)) return 45;
+    private static boolean isSingleCjkOrIdeograph(String token) {
+        if (token.codePointCount(0, token.length()) != 1) return false;
+        int cp = token.codePointAt(0);
+        Character.UnicodeScript script = Character.UnicodeScript.of(cp);
+        return script == Character.UnicodeScript.HAN
+                || script == Character.UnicodeScript.HIRAGANA
+                || script == Character.UnicodeScript.KATAKANA
+                || script == Character.UnicodeScript.HANGUL;
+    }
 
-        int shared = 0;
-        for (String t : srcTokens) {
-            if (candTokens.contains(t) || (t.length() >= 4 && candNorm.contains(t))) {
-                shared++;
+    private static TextProfile buildTextProfile(String raw) {
+        String unicodeText = normalizeUnicode(raw);
+        if (unicodeText.isEmpty()) {
+            return new TextProfile("", "", Set.of(), Set.of());
+        }
+        String foldedText = foldDiacritics(unicodeText);
+        Set<String> unicodeTokens = new LinkedHashSet<>();
+        Set<String> foldedTokens = new LinkedHashSet<>();
+
+        for (String tok : unicodeText.split("\\s+")) {
+            if (tok.isEmpty()) continue;
+            String folded = foldDiacritics(tok);
+            boolean hasAccent = !tok.equals(folded);
+            if (UNICODE_STOP_WORDS.contains(tok)) continue;
+            if (!hasAccent && ASCII_STOP_WORDS.contains(folded)) continue;
+            if (tok.length() >= 2 || hasAccent || isSingleCjkOrIdeograph(tok)) {
+                unicodeTokens.add(tok);
+                if (!folded.isEmpty()) {
+                    foldedTokens.add(folded);
+                }
             }
         }
-        if (shared == 0) return 0;
+        return new TextProfile(unicodeText, foldedText, unicodeTokens, foldedTokens);
+    }
 
-        int minSize = Math.max(1, Math.min(srcTokens.size(), candTokens.size()));
-        int unionSize = Math.max(1, srcTokens.size() + candTokens.size() - shared);
-        double overlap = (double) shared / minSize;
-        double jaccard = (double) shared / unionSize;
-        double combined = 0.65 * overlap + 0.35 * jaccard;
-
-        int score = (int) Math.round(combined * 45.0);
-        if (candNorm.contains(srcNorm) || srcNorm.contains(candNorm)) {
-            score = Math.max(score, 36);
+    private static int computeUnicodeTextScore(TextProfile src, TextProfile cand, int maxPoints) {
+        if (src.unicodeText().isEmpty() || cand.unicodeText().isEmpty() || maxPoints <= 0) {
+            return 0;
         }
-        return Math.min(45, Math.max(shared >= 1 ? 15 : 0, score));
+        if (src.unicodeText().equals(cand.unicodeText())) {
+            return maxPoints;
+        }
+        if (!src.foldedText().isEmpty() && src.foldedText().equals(cand.foldedText())) {
+            return (int) Math.round(maxPoints * 0.82);
+        }
+
+        double weightedHits = 0.0;
+        for (String tok : src.unicodeTokens()) {
+            if (cand.unicodeTokens().contains(tok) || (tok.length() >= 4 && cand.unicodeText().contains(tok))) {
+                // Khớp chính xác Unicode (giữ đúng dấu tiếng Việt hoặc ký tự ngoại ngữ)
+                weightedHits += 1.0;
+            } else {
+                // Fallback không dấu: chỉ áp dụng khi một trong hai bên gõ không dấu (tránh đánh đồng "ví" với "vỉ")
+                String folded = foldDiacritics(tok);
+                boolean srcUnaccented = tok.equals(folded);
+                boolean candHasUnaccentedSame = cand.unicodeTokens().contains(folded);
+                if (!folded.isEmpty() && (srcUnaccented || candHasUnaccentedSame || folded.length() >= 4)
+                        && cand.foldedTokens().contains(folded)) {
+                    weightedHits += srcUnaccented || candHasUnaccentedSame ? 0.68 : 0.45;
+                }
+            }
+        }
+
+        if (weightedHits <= 0.0) {
+            return 0;
+        }
+
+        int srcSize = Math.max(1, src.unicodeTokens().size());
+        int candSize = Math.max(1, cand.unicodeTokens().size());
+        int minSize = Math.max(1, Math.min(srcSize, candSize));
+        double unionSize = Math.max(1.0, srcSize + candSize - weightedHits);
+
+        double overlap = Math.min(1.0, weightedHits / minSize);
+        double jaccard = Math.min(1.0, weightedHits / unionSize);
+        double combined = 0.68 * overlap + 0.32 * jaccard;
+
+        int score = (int) Math.round(combined * maxPoints);
+        if (src.unicodeText().length() >= 4
+                && (cand.unicodeText().contains(src.unicodeText()) || src.unicodeText().contains(cand.unicodeText()))) {
+            score = Math.max(score, (int) Math.round(maxPoints * 0.8));
+        }
+        return Math.min(maxPoints, Math.max(weightedHits >= 1.0 ? Math.min(10, maxPoints / 2) : 4, score));
     }
 }

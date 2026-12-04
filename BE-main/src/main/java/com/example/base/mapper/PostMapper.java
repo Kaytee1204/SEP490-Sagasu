@@ -51,7 +51,8 @@ public class PostMapper {
         var category = post.getCategory();
         boolean isOwner = viewerId != null && (viewerId.equals(post.getAccount().getId())
                 || (post.getCreatedBy() != null && viewerId.equals(post.getCreatedBy().getId())));
-        boolean canViewOriginal = viewerRole == com.example.base.entity.AccountRole.ADMIN
+        boolean canViewOriginal = isOwner
+                || viewerRole == com.example.base.entity.AccountRole.ADMIN
                 || viewerRole == com.example.base.entity.AccountRole.MANAGER
                 || viewerRole == com.example.base.entity.AccountRole.APPROVER;
         var images = post.getImages().stream().map(image -> {

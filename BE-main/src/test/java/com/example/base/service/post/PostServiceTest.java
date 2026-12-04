@@ -130,6 +130,78 @@ class PostServiceTest {
         verify(receipts, never()).findPublicIntakes(anyList());
     }
 
+    @Test
+    void findTextSuggestions_whenSourcePostIsFound_returnsEmptyImmediately() {
+        Account owner = account(5L);
+        Category cat = category(3L, "Ví / Bóp");
+        Post found = foundPost(10L, owner, cat);
+        when(posts.findVisibleDetail(10L)).thenReturn(Optional.of(found));
+
+        var suggestions = service.findTextSuggestions(10L, 5L, AccountRole.USER);
+
+        assertTrue(suggestions.isEmpty());
+        verify(posts, never()).findAllCandidateIdsForCrossMatching(any(), anyLong(), any(), any());
+    }
+
+    @Test
+    void findTextSuggestions_matchesByUnicodeDescriptionAndLocationEvenWithGenericTitle() {
+        Account lostOwner = account(5L);
+        Account finder = account(8L);
+        Category walletCat = category(3L, "Ví / Bóp");
+        Category otherCat = category(9L, "Khác");
+
+        Post lost = Post.lost(lostOwner, walletCat, "Rơi đồ hôm nay",
+                "Ví da nam Pedro màu đỏ có thẻ sinh viên", "Nhà xe tòa Alpha",
+                OffsetDateTime.now().minusHours(5));
+        ReflectionTestUtils.setField(lost, "id", 10L);
+
+        // Ứng viên 1: tiêu đề chung chung nhưng mô tả khớp Unicode có dấu ("ví da Pedro màu đỏ") + khu vực Alpha
+        Post candMatch = Post.found(finder, otherCat, "Nhặt được đồ đánh rơi",
+                "Có nhặt 1 ví da Pedro màu đỏ gần cổng", "Khu nhà xe Alpha",
+                OffsetDateTime.now().minusHours(2), "P2P", null);
+        ReflectionTestUtils.setField(candMatch, "id", 20L);
+
+        // Ứng viên 2: khác dấu hoàn toàn ("vỉ nướng") -> không được khớp nhầm với "ví"
+        Post candDifferentTone = Post.found(finder, otherCat, "Nhặt được vỉ nướng",
+                "Vỉ sắt mới tinh", "Ký túc xá Dom B",
+                OffsetDateTime.now().minusDays(20), "P2P", null);
+        ReflectionTestUtils.setField(candDifferentTone, "id", 21L);
+
+        when(posts.findVisibleDetail(10L)).thenReturn(Optional.of(lost));
+        when(posts.findAllCandidateIdsForCrossMatching(eq("FOUND"), eq(10L), eq(5L), any()))
+                .thenReturn(List.of(20L, 21L));
+        when(posts.findVisibleByIds(List.of(20L, 21L))).thenReturn(List.of(candMatch, candDifferentTone));
+
+        var suggestions = service.findTextSuggestions(10L, 5L, AccountRole.USER);
+
+        assertEquals(1, suggestions.size());
+        assertEquals(20L, suggestions.getFirst().id());
+    }
+
+    @Test
+    void postMapper_ownerCanViewOriginalUrlWhileOtherUserCannot() {
+        var storage = mock(com.example.base.storage.ImageStorage.class);
+        var chat = mock(com.example.base.repository.ChatQueryRepository.class);
+        PostMapper realMapper = new PostMapper(storage, chat);
+
+        Account owner = account(5L);
+        Category cat = category(3L, "Giấy tờ");
+        Post post = Post.lost(owner, cat, "Mất CCCD", "Mô tả", "Alpha", OffsetDateTime.now().minusHours(1));
+        ReflectionTestUtils.setField(post, "id", 99L);
+        var img = new com.example.base.entity.PostImage(
+                "posts/redacted.jpg", "posts/originals/raw.jpg", 0, "image/jpeg", 1024L, 800, 600, "hash");
+        post.addImage(img);
+
+        when(storage.readUrl("posts/redacted.jpg", null)).thenReturn("https://signed/redacted.jpg");
+        when(storage.readUrl("posts/originals/raw.jpg", null)).thenReturn("https://signed/raw.jpg");
+
+        PostDetailDto ownerView = realMapper.toDetail(post, 5L, AccountRole.USER, null, false);
+        PostDetailDto strangerView = realMapper.toDetail(post, 999L, AccountRole.USER, null, false);
+
+        assertEquals("https://signed/raw.jpg", ownerView.images().getFirst().originalUrl());
+        assertEquals(null, strangerView.images().getFirst().originalUrl());
+    }
+
     private static Account account(Long id) {
         Account a = new Account();
         a.setId(id);
