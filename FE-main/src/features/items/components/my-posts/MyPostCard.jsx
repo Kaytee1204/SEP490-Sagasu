@@ -21,6 +21,8 @@ export default function MyPostCard({ post, onDelete }) {
   const StatusIcon = moderation.icon;
   const handling = post.status === 'OPEN' ? (isLost ? 'Đang tìm đồ' : 'Chờ chủ sở hữu') : HANDLING[post.status] || post.status;
   const hasBlockedActions = (!post.canEdit && post.editBlockedReason) || (!post.canDelete && post.deleteBlockedReason);
+  const sharedBlockReason = !post.canEdit && !post.canDelete && post.editBlockedReason === post.deleteBlockedReason
+    ? post.editBlockedReason : null;
 
   return <article className={`my-post-card${hasPendingClaims ? ' has-pending-claims' : ''}`}>
     <div className="my-post-card-main">
@@ -64,7 +66,9 @@ export default function MyPostCard({ post, onDelete }) {
         </button>
       </div>
     </footer>
-    {hasBlockedActions && <details className="my-post-restrictions">
+    {sharedBlockReason ? <p className="my-post-restrictions my-post-shared-restriction">
+      <LockKeyhole size={13} aria-hidden="true" />{sharedBlockReason}
+    </p> : hasBlockedActions && <details className="my-post-restrictions">
       <summary><LockKeyhole size={13} aria-hidden="true" /><span>Vì sao không thể sửa hoặc ẩn bài?</span><ChevronDown size={14} aria-hidden="true" /></summary>
       <ul>
         {!post.canEdit && post.editBlockedReason && <li><strong>Sửa bài:</strong> {post.editBlockedReason}</li>}

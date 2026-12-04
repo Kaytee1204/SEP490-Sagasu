@@ -65,7 +65,7 @@ public class P2pHandoverService {
         long version,boolean canRecord,boolean canConfirm,boolean canReportIssue,List<ReportService.Evidence> evidence,ReportService.Detail issue,
         boolean heldForReview,P2pClaimAppealService.HandoverWindow appealWindow,boolean confirmedByManager,String issuePhase,
         String finderName,String claimantName,List<ReportReasonService.Reason> issueReasons,Long submittedReportId,
-        OffsetDateTime issueDeadline,Long resolvedIssueId) {}
+        OffsetDateTime issueDeadline,Long resolvedIssueId,OffsetDateTime confirmationDueAt,boolean completedAutomatically) {}
     @Transactional(readOnly=true)
     public Detail detail(long claimId,CustomUserDetails user) {
         long actor=actors.actor(user).getId(); Claim claim=claim(claimId); participant(claim,actor);
@@ -89,7 +89,9 @@ public class P2pHandoverService {
             c.touchWorkflow();activities.save(new ClaimActivity(c,em.find(Account.class,actor),"HANDOVER","APPROVED",note));claims.flush();conversations.notifyChanged(c);
             notifications.notifyUser(c.getClaimant().getId(),"HANDOVER_RECORDED",
                 "Người nhặt đã lập biên bản bàn giao đồ (#" + c.getId() + ")",
-                "Người đăng bài \"" + c.getPost().getTitle() + "\" đã ghi nhận bàn giao đồ. Vui lòng kiểm tra và bấm Xác nhận đã nhận đồ (hoặc Báo cáo sự cố).",
+                "Người đăng bài \"" + c.getPost().getTitle() + "\" đã ghi nhận bàn giao đồ. Hãy xác nhận hoặc báo sự cố trước "
+                    + com.example.base.service.notification.NotificationService.formatVietnamDeadline(handover.getConfirmationDueAt())
+                    + ". Hết hạn, hệ thống sẽ tự hoàn tất nếu không có sự cố đang xử lý.",
                 "/bai-dang/" + c.getPost().getId() + "/claims/" + c.getId() + "#handover",true);
             return dto(c,handover,actor);
         });if(!inserted[0])images.cleanup(uploaded);return result;}catch(RuntimeException ex){images.cleanup(uploaded);throw ex;}
@@ -109,11 +111,34 @@ public class P2pHandoverService {
         if("COMPLETED".equals(h.getStatus()))return dto(c,h,actor);
         reportHolds.requireAvailable(c.getPost().getId());
         if(!ready(c)||!"WAITING_CONFIRMATION".equals(h.getStatus())||h.getVersion()!=request.expectedVersion()||issueId(h.getId())!=null)throw changed();
-        h.confirm(actor);c.completeReceipt();c.getPost().markReturnedFromP2pHandover();
-        Account account=em.find(Account.class,actor);
-        activities.save(new ClaimActivity(c,account,"CONFIRM_RECEIPT","APPROVED",null));
+        complete(c, h, em.find(Account.class, actor));
+        return dto(c,h,actor);
+    }
+
+    @Transactional
+    public void completeExpiredReceipt(long claimId) {
+        Claim claim = lock(claimId);
+        P2pHandover handover = handovers.findByClaimId(claimId).orElse(null);
+        if (handover == null) return;
+        em.refresh(handover, LockModeType.PESSIMISTIC_WRITE);
+        if (!"WAITING_CONFIRMATION".equals(handover.getStatus()) || handover.getConfirmationDueAt() == null
+                || handover.getConfirmationDueAt().isAfter(OffsetDateTime.now()) || !ready(claim)
+                || activeIssue(claim, handover) != null || reportHolds.held(claim.getPost().getId())
+                || !Boolean.TRUE.equals(jdbc.queryForObject(
+                        "select exists(select 1 from p2p_handover_evidence where handover_id=?)",
+                        Boolean.class, handover.getId()))) return;
+        complete(claim, handover, null);
+    }
+
+    private void complete(Claim c, P2pHandover h, Account actor) {
+        String autoReason = "Hệ thống tự hoàn tất do hết hạn xác nhận.";
+        if (actor == null) h.completeAutomatically();
+        else h.confirm(actor.getId());
+        c.completeReceipt();
+        c.getPost().markReturnedFromP2pHandover();
+        activities.save(new ClaimActivity(c, actor, "CONFIRM_RECEIPT", "APPROVED", actor == null ? autoReason : null));
         for(Claim other:claims.findWaitingForReturn(c.getPost().getId())) {
-            other.closeAfterReturn();activities.save(new ClaimActivity(other,account,"AUTO_CLOSE","PENDING","ITEM_RETURNED"));
+            other.closeAfterReturn();activities.save(new ClaimActivity(other,actor,"AUTO_CLOSE","PENDING","ITEM_RETURNED"));
             notifications.notifyUser(other.getClaimant().getId(), "CLAIM_CLOSED",
                 "Món đồ đã được trao trả", "Yêu cầu của bạn cho bài «" + c.getPost().getTitle()
                     + "» đã đóng sau khi hoàn tất trao trả.",
@@ -121,11 +146,18 @@ public class P2pHandoverService {
         }
         appeals.close(c);
         claims.flush();handovers.flush();conversations.notifyChanged(c);
+        String path = "/bai-dang/" + c.getPost().getId() + "/claims/" + c.getId();
+        if (actor == null) {
+            String title = "Đã tự hoàn tất trao trả (#" + c.getId() + ")";
+            notifications.notifyUser(c.getPost().getAccount().getId(), "HANDOVER_COMPLETED", title, autoReason, path, true);
+            notifications.notifyUser(c.getClaimant().getId(), "HANDOVER_COMPLETED", title,
+                autoReason + " Bạn vẫn có thể báo sự cố trong 7 ngày kể từ lúc hoàn tất.", path, true);
+            return;
+        }
         notifications.notifyUser(c.getPost().getAccount().getId(),"HANDOVER_COMPLETED",
             "Người nhận đã xác nhận nhận đồ thành công (#" + c.getId() + ")",
             "Người nhận đã xác nhận nhận đồ từ bài đăng \"" + c.getPost().getTitle() + "\". Quá trình trao trả P2P đã hoàn tất!",
-            "/bai-dang/" + c.getPost().getId() + "/claims/" + c.getId(),true);
-        return dto(c,h,actor);
+            path,true);
     }
     public Detail issue(long claimId,IssueRequest request,List<MultipartFile> files,CustomUserDetails user) {
         boolean hasCode=request!=null&&request.reasonCode()!=null;
@@ -232,7 +264,9 @@ public class P2pHandoverService {
 
         if ("DURING".equals(issue.phase())) {
             jdbc.update("""
-                update p2p_handover h set status='WAITING_CONFIRMATION', updated_at=now(), version=version+1
+                update p2p_handover h set status='WAITING_CONFIRMATION', updated_at=now(), version=version+1,
+                    confirmation_due_at=case when h.confirmation_due_at is not null
+                        then greatest(h.confirmation_due_at, now() + interval '24 hours') end
                 where h.handover_id=? and h.claim_id=? and h.status='DISPUTED' and not exists (
                     select 1 from p2p_handover_issue i join report r using(report_id)
                     where i.handover_id=h.handover_id and r.status in ('OPEN','IN_REVIEW')
@@ -389,7 +423,9 @@ public class P2pHandoverService {
             h==null&&reportId==null&&ready&&c.getPost().getAccount().getId()==actor&&!held&&(appealWindow==null||!appealWindow.blocksHandover()),
             canRespond,canReport,evidence,issue,held,appealWindow,
             h!=null&&h.getConfirmedBy()!=null&&!Objects.equals(h.getConfirmedBy(),c.getClaimant().getId()),phase,
-            c.getPost().getAccount().getFullName(),c.getClaimant().getFullName(),issueReasons,submittedReportId,deadline,resolvedIssueId);
+            c.getPost().getAccount().getFullName(),c.getClaimant().getFullName(),issueReasons,submittedReportId,deadline,resolvedIssueId,
+            h!=null&&"WAITING_CONFIRMATION".equals(h.getStatus())&&!held&&reportId==null?h.getConfirmationDueAt():null,
+            h!=null&&h.getAutoCompletedAt()!=null);
     }
     private AppException invalid(){return new AppException(ErrorCode.WORKFLOW_INPUT_INVALID);}
     private AppException changed(){return new AppException(ErrorCode.HANDOVER_STATE_CHANGED);}

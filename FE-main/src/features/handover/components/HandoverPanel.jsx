@@ -48,10 +48,14 @@ function currentStep(data, canRevoke, timeLeft) {
     case 'NOT_RECORDED': return data.canRecord
       ? { Icon: PackageCheck, title: 'Ghi nhận sau khi đã giao đồ', description: 'Hẹn người nhận và đối chiếu món đồ. Chỉ ghi nhận khi bạn đã giao đồ thực tế.' }
       : { Icon: Clock3, title: 'Chờ người nhặt ghi nhận giao đồ', description: 'Hai bên có thể nhắn tin để hẹn nhận đồ. Bạn sẽ xác nhận sau khi người nhặt ghi nhận đã giao.' };
-    case 'WAITING_CONFIRMATION': return data.canConfirm
+    case 'WAITING_CONFIRMATION': return data.confirmationDueAt === null
+      ? { Icon: Clock3, title: 'Chưa xác minh được việc giao', description: 'Người nhận có thể kiểm tra và xác nhận đã nhận đúng đồ.' }
+      : data.canConfirm
       ? { Icon: PackageCheck, title: 'Kiểm tra và xác nhận món đồ đã nhận', description: 'Kiểm tra đúng món đồ và phụ kiện trước khi xác nhận. Báo sự cố nếu chưa nhận được hoặc có vấn đề.' }
-      : { Icon: Clock3, title: 'Chờ người nhận xác nhận', description: 'Bạn đã ghi nhận giao đồ. Quá trình hoàn tất khi người nhận xác nhận đã nhận đúng món đồ.' };
-    case 'COMPLETED': return { Icon: CircleCheck, title: 'Đã hoàn tất trao trả', description: data.confirmedByManager
+      : { Icon: Clock3, title: 'Chờ người nhận xác nhận', description: 'Bạn đã ghi nhận giao đồ. Người nhận có thể kiểm tra và xác nhận trong thời hạn.' };
+    case 'COMPLETED': return { Icon: CircleCheck, title: 'Đã hoàn tất trao trả', description: data.completedAutomatically
+      ? 'Hệ thống tự hoàn tất do hết hạn xác nhận.'
+      : data.confirmedByManager
       ? 'Quản lý đã đối chiếu căn cứ và xác nhận đúng món đồ, đúng người nhận.'
       : 'Người nhận đã xác nhận nhận đúng đồ.' };
     case 'DISPUTED': return { Icon: TriangleAlert, title: 'Sự cố đang được xem xét', description: 'Quản lý đang xử lý báo cáo. Hai bên vẫn có thể nhắn tin; việc hoàn tất bàn giao đang tạm dừng.' };
@@ -76,7 +80,7 @@ function HandoverSteps({ data, showSubmission }) {
 export default function HandoverPanel({claim,onChanged,onRevokeApproval,onContinueReview,showSubmission = false}) {
   const {revision}=useChat();
   const { items } = useNotifications();
-  const latestNotification = items.find(item => item.targetUrl === `/bai-dang/${claim.postId}/claims/${claim.id}`)?.id;
+  const latestNotification = items.find(item => item.targetUrl?.split('#')[0] === `/bai-dang/${claim.postId}/claims/${claim.id}`)?.id;
   const [data,setData]=useState(null),[error,setError]=useState(''),[image,setImage]=useState(null),[refresh,setRefresh]=useState(0);
   const [recordOpen,setRecordOpen]=useState(false);
   const [confirmOpen,setConfirmOpen]=useState(false);
@@ -107,6 +111,15 @@ export default function HandoverPanel({claim,onChanged,onRevokeApproval,onContin
   const timeLeft = useDeadlineCountdown(appealState === 'OPEN' ? deadline : null);
   const issueDeadline = data?.issue ? null : handoverIssueDeadline(data);
   const issueTimeLeft = useDeadlineCountdown(issueDeadline, { showDays: true });
+  const confirmationDueAt = data?.confirmationDueAt;
+  const confirmationTimeLeft = useDeadlineCountdown(confirmationDueAt, { showDays: true });
+  useEffect(() => {
+    if (!confirmationDueAt || confirmationTimeLeft) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setRefresh(value => value + 1);
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, [confirmationDueAt, confirmationTimeLeft]);
   useEffect(() => {
     const remaining = Date.parse(deadline) - Date.now();
     if (!['OPEN', 'UNDER_REVIEW', 'REVIEW_REQUIRED'].includes(appealState)) return;
@@ -134,7 +147,7 @@ export default function HandoverPanel({claim,onChanged,onRevokeApproval,onContin
     onClick={onRevokeApproval}><RotateCcw size={16} aria-hidden="true" />{requiresReReview ? 'Thu hồi để xét lại' : 'Thu hồi chấp thuận'}</button>;
   const StepIcon = step?.Icon;
   return <section id="handover" className="claim-panel handover-panel" aria-labelledby="handover-title">
-    <header className="handover-heading"><span className="handover-heading-icon"><PackageCheck size={22} aria-hidden="true" /></span><div><h2 id="handover-title">Tiến trình nhận đồ</h2><p>Hoàn tất sau khi người nhận xác nhận đúng món đồ.</p></div></header>
+    <header className="handover-heading"><span className="handover-heading-icon"><PackageCheck size={22} aria-hidden="true" /></span><div><h2 id="handover-title">Tiến trình nhận đồ</h2></div></header>
     {error&&<div role="alert" className="claim-alert"><p>{error}</p><div className="handover-next-actions">
       <button type="button" className="btn btn-ghost" onClick={()=>setRefresh(n=>n+1)}>Tải lại tiến trình</button>
       {!data && revokeButton}
@@ -149,6 +162,10 @@ export default function HandoverPanel({claim,onChanged,onRevokeApproval,onContin
         {data.canRecord&&<button type="button" className="btn btn-accent" onClick={()=>setRecordOpen(true)}><PackageCheck size={18} aria-hidden="true" />Ghi nhận đã giao đồ</button>}
         {data.canConfirm&&<button type="button" className="btn btn-accent" onClick={()=>setConfirmOpen(true)}><CircleCheck size={18} aria-hidden="true" />Xác nhận đã nhận đúng đồ</button>}
         {canReportIssue&&<button type="button" className="btn btn-ghost handover-issue-button" onClick={()=>setIssueOpen(true)}><TriangleAlert size={17} aria-hidden="true" />Báo sự cố trao trả</button>}
+        {confirmationDueAt && <p className="handover-issue-deadline">
+          <strong>{confirmationTimeLeft ? `Còn ${confirmationTimeLeft} để xác nhận` : 'Đã đến hạn xác nhận'}</strong>
+          <small>Tự hoàn tất lúc <time dateTime={confirmationDueAt}>{claimDate(confirmationDueAt)}</time> nếu hồ sơ không có sự cố đang xử lý.</small>
+        </p>}
         <HandoverIssueDeadline deadline={issueDeadline} timeLeft={issueTimeLeft} />
         {canContinueReview && <button type="button" className="btn btn-accent" onClick={onContinueReview}>
           Xét lại hồ sơ này <ArrowRight size={16} aria-hidden="true" />
@@ -163,7 +180,7 @@ export default function HandoverPanel({claim,onChanged,onRevokeApproval,onContin
     </div>}
     {(data.recordedAt || data.confirmedAt) && <dl className="handover-dates">
       {data.recordedAt && <div><dt>Ghi nhận giao đồ</dt><dd>{date(data.recordedAt)}</dd></div>}
-      {data.confirmedAt && <div><dt>{data.confirmedByManager ? 'Quản lý xác nhận' : 'Người nhận xác nhận'}</dt><dd>{date(data.confirmedAt)}</dd></div>}
+      {data.confirmedAt && <div><dt>{data.completedAutomatically ? 'Hệ thống tự hoàn tất' : data.confirmedByManager ? 'Quản lý xác nhận' : 'Người nhận xác nhận'}</dt><dd>{date(data.confirmedAt)}</dd></div>}
     </dl>}
     {data.recordedAt&&<details className="handover-evidence-details"><summary><Images size={18} aria-hidden="true" /><span>Ghi chú và ảnh bàn giao</span><small>{evidence.length} ảnh</small><ChevronDown size={17} aria-hidden="true" /></summary>
       {data.note&&<p className="claim-prose">{data.note}</p>}

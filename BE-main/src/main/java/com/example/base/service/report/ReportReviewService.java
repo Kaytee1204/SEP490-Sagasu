@@ -5,6 +5,8 @@ import static com.example.base.service.report.ReportContextService.id;
 
 import com.example.base.dto.account.UpdateAccountRequest;
 import com.example.base.entity.*;
+import com.example.base.exception.AppException;
+import com.example.base.exception.ErrorCode;
 import com.example.base.repository.*;
 import com.example.base.security.CustomUserDetails;
 import com.example.base.service.account.AccountService;
@@ -226,7 +228,8 @@ public class ReportReviewService {
         case when office_issue.report_id is not null then 'OFFICE' end as handover_source,
         r.post_id,r.claim_id,r.message_id,r.reported_account_id,r.description,r.reason_code,
         case when appeal.report_id is null then r.reason_label_snapshot end as reason_label_snapshot,
-        r.status,r.created_at,
+        r.status,r.created_at,r.resolved_at,
+        coalesce(r.resolved_at,r.updated_at,r.created_at) as finished_at,
         exists (select 1 from report_decision d where d.report_id=r.report_id and d.action='HANDOVER_WITHDRAWN') as withdrawn,
         a.full_name as reporter,m.full_name as assignee,
         coalesce(nullif(p.title,''),case when r.reported_account_id is not null then nullif(subject.full_name,'') end) as subject_title,
@@ -242,7 +245,9 @@ public class ReportReviewService {
         queue_state.work_state='READY' and not inquiry.asked and decisions.latest_decision is null
           and r.status in ('OPEN','IN_REVIEW') as needs_first_response,
       """ + objectKey + " as report_key" + where + " and " + selection;
-    String order = "priority_rank,next_pickup nulls last,created_at,report_id";
+    String order = "HISTORY".equals(queue)
+        ? "finished_at desc,report_id desc"
+        : "priority_rank,next_pickup nulls last,created_at,report_id";
     String grouped = "select ranked.*, count(*) over(partition by report_key) as object_count,"
       + " count(*) filter (where status in ('OPEN','IN_REVIEW')) over(partition by report_key) as open_count,"
       + " bool_or(has_new_reply) over(partition by report_key) as group_has_new_reply,"
@@ -326,6 +331,7 @@ public class ReportReviewService {
     context.capture(reportId, "FIRST_REVIEW");
     var current = context.context(r);
     var appeal = appeal(reportId);
+    boolean officeTransferred = officeTransferredAppeal(appeal);
     String kind = caseKind(r, appeal);
     Long approvalId = id(appeal, "approval_id");
     var assignmentReports = assignmentReports(r, approvalId);
@@ -363,7 +369,7 @@ public class ReportReviewService {
     }
     out.put("current", context.withUrls(current));
     out.put("snapshot", context.snapshot(reportId));
-    out.put("canTake", !conflict && open(r) && (activeReports.isEmpty()
+    out.put("canTake", !officeTransferred && !conflict && open(r) && (activeReports.isEmpty()
         ? r.get("assigned_to") == null : !assigned && canTakeGroup(activeReports, assignmentReports, actor.getId())));
     boolean transfer = activeReports.stream().anyMatch(item ->
         item.get("assigned_to") != null && !Objects.equals(id(item, "assigned_to"), actor.getId()));
@@ -371,14 +377,14 @@ public class ReportReviewService {
     out.put("appealOpenCount", approvalId != null ? activeReports.size() : 0);
     out.put("violationGroupTransfer", "GENERAL".equals(kind) && transfer);
     out.put("violationOpenCount", "GENERAL".equals(kind) ? activeReports.size() : 0);
-    out.put("canProcess", assigned && open(r));
-    out.put("canAsk", assigned && (open(r) || activeRecoveryFollowUp(r, appeal, recoveryRequested)));
+    out.put("canProcess", !officeTransferred && assigned && open(r));
+    out.put("canAsk", !officeTransferred && assigned && (open(r) || activeRecoveryFollowUp(r, appeal, recoveryRequested)));
     Long assignee = id(r, "assigned_to");
     out.put("assigneeName", assignee == null ? null : context.one(
         "select full_name from accounts where id=?", assignee).get("full_name"));
     out.put("availableMeasures", assigned && open(r) && "GENERAL".equals(kind)
         ? violationMeasures(r, current) : List.of());
-    out.put("actions", assigned
+    out.put("actions", !officeTransferred && assigned
         ? availableActions(r, current, appeal, kind, p2pDispute, !hold.isEmpty(), recoveryRequested, recovery, issuePhase) : List.of());
     out.put("conflict", conflict);
     out.put(
@@ -446,6 +452,7 @@ public class ReportReviewService {
     return context.one("""
         select approval.approval_id, approval.approved_claim_id, approval.appeal_until, p.post_id, p.account_id as finder_id,
           approval.custody_mode as claim_type, chosen.claimant_id as approved_recipient_id,
+          approval.custody_mode='P2P' and p.custody_mode='OFFICE' as office_transferred,
           (%s) as active,
           approval.appeal_until <= now() as window_elapsed,
           pending.waiting_other_appeals,
@@ -459,6 +466,10 @@ public class ReportReviewService {
         where a.report_id=?
         """.formatted(ReportQueueSql.ACTIVE_APPROVAL, ReportQueueSql.APPROVAL_CAN_BE_REOPENED,
             ReportQueueSql.APPEAL_STEP, ReportQueueSql.OTHER_APPEALS_PENDING), reportId);
+  }
+
+  private static boolean officeTransferredAppeal(Map<String, Object> appeal) {
+    return Boolean.TRUE.equals(appeal.get("office_transferred"));
   }
 
   static boolean isP2pReport(Map<String, Object> report, Map<String, Object> appeal, Map<String, Object> current) {
@@ -756,6 +767,9 @@ public class ReportReviewService {
     var r = lock(reportId);
     String action = request.action();
     var appeal = appeal(reportId);
+    if (officeTransferredAppeal(appeal)) {
+      throw new AppException(ErrorCode.REPORT_APPEAL_OFFICE_TRANSFERRED);
+    }
     Long approvalId = id(appeal, "approval_id");
     if ("TAKE".equals(action)) {
       if (!open(r) || !Objects.equals(id(r, "version"), request.version()))
@@ -808,6 +822,7 @@ public class ReportReviewService {
     String recordedAction = action;
     String effect = measure == null ? action : measure;
     OffsetDateTime restrictionUntil = null;
+    OffsetDateTime receiptConfirmationDueAt = null;
     Long restrictedAccount = null;
     var recovery = recovery(reportId);
     if (officeIssue) {
@@ -1022,7 +1037,7 @@ public class ReportReviewService {
       case "HANDOVER_UNVERIFIED" -> {
         requireKind(kind, "HANDOVER_ISSUE");
         if (issuePhase(reportId) == null) throw bad("Cần hồ sơ sự cố bàn giao P2P.");
-        if (activeP2pDispute(reportId)) resolveHandover(r, "HANDOVER_CONTINUE", actor.getId(), conclusion, before);
+        if (activeP2pDispute(reportId)) resolveHandover(r, action, actor.getId(), conclusion, before);
         next = "RESOLVED";
       }
       case "RESOLVE", "DISMISS" -> {
@@ -1039,7 +1054,7 @@ public class ReportReviewService {
         if (Set.of("HANDOVER_RETRY","HANDOVER_REOPEN").contains(action)) requireCustody(request);
         else if (recoveryRequested(reportId) && !request.custodyVerified())
           throw bad("Cần xác minh tình trạng món đồ trước khi kết thúc yêu cầu thu hồi.");
-        resolveHandover(r, action, actor.getId(), conclusion, before);
+        receiptConfirmationDueAt = resolveHandover(r, action, actor.getId(), conclusion, before);
         next = "RESOLVED";
       }
       default -> throw bad("Thao tác không hợp lệ.");
@@ -1099,12 +1114,15 @@ public class ReportReviewService {
       if (restrictedAccount != null) recipients.add(restrictedAccount);
       Long finderToReview = "APPEAL_WRONG_RECIPIENT".equals(action) && !officeAppeal ? id(appeal, "finder_id") : null;
       if (finderToReview != null) recipients.add(finderToReview);
+      String deadlineMessage = receiptConfirmationDueAt == null ? "" :
+          " Hạn xác nhận mới là " + NotificationService.formatVietnamDeadline(receiptConfirmationDueAt)
+              + ". Hệ thống sẽ tự hoàn tất khi hết hạn nếu không có sự cố đang xử lý.";
       for (Long recipient : recipients) {
         boolean needsReview = Objects.equals(recipient, finderToReview);
         addReportRecipient(reportId, recipient);
         String title = needsReview ? "Các yêu cầu nhận đồ đã mở lại để bạn xét duyệt" : "Báo cáo #" + reportId + " đã có kết quả";
         String reviewMessage = "Hồ sơ đã chấp thuận đã về chờ duyệt. Hãy đối chiếu các hồ sơ và chọn người nhận.";
-        String message = needsReview ? reviewMessage : conclusion;
+        String message = (needsReview ? reviewMessage : conclusion) + deadlineMessage;
         if (Objects.equals(recipient, restrictedAccount) && restrictionUntil != null)
           message += " Tạm cấm " + ("BAN_POST_7_DAYS".equals(effect) ? "đăng tin" : "gửi yêu cầu nhận đồ mới")
               + " đến " + NotificationService.formatVietnamDeadline(restrictionUntil) + ".";
@@ -1118,7 +1136,7 @@ public class ReportReviewService {
                   + "\n\nLời nhắn từ quản lý\n" + conclusion);
         } else if (emailP2pOutcome && !Objects.equals(recipient, recipientWithClaimEmail)) {
           notifications.notifyUserWithEmail(recipient, "REPORT_RESOLVED", title, message, path,
-              needsReview ? reviewMessage : p2pOutcomeEmail(action));
+              needsReview ? reviewMessage : p2pOutcomeEmail(action) + deadlineMessage);
         } else {
           notifications.notifyUser(recipient, "REPORT_RESOLVED", title, message, path, false);
         }
@@ -1273,7 +1291,7 @@ public class ReportReviewService {
     );
   }
 
-  private void resolveHandover(
+  private OffsetDateTime resolveHandover(
     Map<String, Object> r,
     String action,
     long actor,
@@ -1306,8 +1324,10 @@ public class ReportReviewService {
     before.put("claim", c);
     // The full conclusion remains in report_decision; claim_activity has the team's 2,000-character limit.
     String activityNote = claimNote(id(r, "report_id"), note);
+    boolean returnsToConfirmation = Set.of("HANDOVER_CONTINUE", "HANDOVER_UNVERIFIED").contains(action);
+    OffsetDateTime confirmationDueAt = null;
     if (
-      !"HANDOVER_CONTINUE".equals(action) &&
+      !returnsToConfirmation &&
       Boolean.TRUE.equals(
         jdbc.queryForObject(
           "select exists(select 1 from report_hold where post_id=? and report_id<>? and released_at is null)",
@@ -1364,11 +1384,24 @@ public class ReportReviewService {
             "Quản lý đã xác minh bàn giao. Yêu cầu nhận đồ của bạn đã được đóng.",
             "/bai-dang/" + c.get("post_id") + "/claims/" + claim.get("claim_id"), false);
       }
-    } else if ("HANDOVER_CONTINUE".equals(action)) {
-      if (!beforeHandover) jdbc.update(
-        "update p2p_handover set status='WAITING_CONFIRMATION',updated_at=now(),version=version+1 where handover_id=?",
-        h.get("handover_id")
-      );
+    } else if (returnsToConfirmation) {
+      if (!beforeHandover) {
+        boolean restartDeadline = "HANDOVER_CONTINUE".equals(action);
+        String deadline = restartDeadline ? """
+            case when exists (select 1 from p2p_handover_evidence e where e.handover_id=h.handover_id)
+            then statement_timestamp() + make_interval(hours => %d) end
+            """.formatted(P2pHandover.CONFIRMATION_DAYS * 24) : "null";
+        jdbc.update("""
+            update p2p_handover h set status='WAITING_CONFIRMATION', updated_at=now(), version=version+1,
+                confirmation_due_at=%s,
+                receipt_reminded_at=null, final_receipt_reminded_at=null
+            where handover_id=?
+            """.formatted(deadline), h.get("handover_id"));
+        if (restartDeadline) {
+          confirmationDueAt = jdbc.queryForObject("select confirmation_due_at from p2p_handover where handover_id=?",
+              OffsetDateTime.class, h.get("handover_id"));
+        }
+      }
       jdbc.update(
         "insert into claim_activity(claim_id,actor_id,action,from_status,to_status,reason,created_at) values(?,?,'DISPUTE_RESOLVE','APPROVED','APPROVED',?,now())",
         c.get("claim_id"),
@@ -1381,7 +1414,7 @@ public class ReportReviewService {
       );
     } else {
       if (!beforeHandover) jdbc.update(
-        "update p2p_handover set status='CANCELLED',updated_at=now(),version=version+1 where handover_id=?",
+        "update p2p_handover set status='CANCELLED',confirmation_due_at=null,updated_at=now(),version=version+1 where handover_id=?",
         h.get("handover_id")
       );
       boolean retry = "HANDOVER_RETRY".equals(action);
@@ -1410,6 +1443,7 @@ public class ReportReviewService {
             "/bai-dang/" + c.get("post_id") + "/claims/" + waiting.get("claim_id"), false);
       }
     }
+    return confirmationDueAt;
   }
 
   public void history(

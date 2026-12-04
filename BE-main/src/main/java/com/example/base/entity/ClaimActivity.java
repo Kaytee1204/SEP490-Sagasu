@@ -13,8 +13,8 @@ public class ClaimActivity {
     @Column(name = "claim_activity_id") private Long id;
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "claim_id", nullable = false) private Claim claim;
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "actor_id", nullable = false) private Account actor;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "actor_id") private Account actor;
     @Column(nullable = false, length = 16) private String action;
     @Column(name = "from_status", length = 16) private String fromStatus;
     @Column(name = "to_status", nullable = false, length = 16) private String toStatus;

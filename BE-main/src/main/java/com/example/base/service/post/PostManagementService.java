@@ -47,6 +47,7 @@ public class PostManagementService {
     private static final Set<String> MY_POST_FILTERS = Set.of(
             "ALL", "ACTIVE", "PENDING", "HISTORY", "VISIBLE", "REJECTED", "HIDDEN");
     private static final Set<String> MY_POST_TYPES = Set.of("ALL", "LOST", "FOUND");
+    private static final String OFFICE_RECEIPT_BLOCKED = "Bài đã được Văn phòng tiếp nhận";
 
     private final PostRepository posts;
     private final AccountRepository accounts;
@@ -88,6 +89,8 @@ public class PostManagementService {
         }
 
         Map<Long, Long> pendingCounts = new HashMap<>();
+        Set<Long> postsWithReceipt = pageOfIds.isEmpty()
+                ? Set.of() : receipts.findPostIdsWithReceipt(pageOfIds.getContent());
         if (!pageOfIds.isEmpty()) {
             entityManager.createQuery("select c.post.id, count(c) from Claim c where c.post.id in :ids and c.claimType='P2P' and c.status='PENDING' group by c.post.id", jakarta.persistence.Tuple.class)
                     .setParameter("ids", pageOfIds.getContent()).getResultList()
@@ -95,7 +98,8 @@ public class PostManagementService {
         }
         List<MyPostDto> result = new ArrayList<>();
         for (Long postId : pageOfIds.getContent()) {
-            result.add(toMyPostDto(postsById.get(postId), authorId, pendingCounts.getOrDefault(postId, 0L)));
+            result.add(toMyPostDto(postsById.get(postId), authorId, pendingCounts.getOrDefault(postId, 0L),
+                    postsWithReceipt.contains(postId)));
         }
         return new MyPostPageDto(result, page, size, pageOfIds.getTotalElements(),
                 pageOfIds.getTotalPages(), pageOfIds.isFirst(), pageOfIds.isLast());
@@ -156,8 +160,9 @@ public class PostManagementService {
     public void delete(long postId, DeletePostRequest request, CustomUserDetails user) {
         Post post = lockOwnedPost(postId, PostAccessPolicy.requireAuthor(user));
         requireNoReceipt(post);
-        if (claims.existsByPost_IdAndStatusIn(postId, Set.of("PENDING", "NEEDS_INFO", "APPROVED"))) {
-            throw new AppException(ErrorCode.CLAIM_POST_DELETE_BLOCKED);
+        ErrorCode blockedError = getDeleteBlockedError(post);
+        if (blockedError != null) {
+            throw new AppException(blockedError);
         }
         post.softDelete(request.reason());
         posts.flush();
@@ -237,7 +242,7 @@ public class PostManagementService {
 
     private void requireNoReceipt(Post post) {
         if (receipts.existsByPostId(post.getId())) {
-            throw new AppException(ErrorCode.POST_NOT_EDITABLE, "Bài đăng thuộc hồ sơ tiếp nhận của nhà trường.");
+            throw new AppException(ErrorCode.POST_NOT_EDITABLE, OFFICE_RECEIPT_BLOCKED);
         }
     }
 
@@ -294,9 +299,12 @@ public class PostManagementService {
         }
     }
 
-    private MyPostDto toMyPostDto(Post post, long viewerId, long pendingClaimCount) {
-        String editReason = getEditBlockedReason(post, viewerId);
-        String deleteReason = getDeleteBlockedReason(post, viewerId);
+    private MyPostDto toMyPostDto(Post post, long viewerId, long pendingClaimCount, boolean hasReceipt) {
+        String sharedBlockReason = null;
+        if (hasReceipt) sharedBlockReason = OFFICE_RECEIPT_BLOCKED;
+        else if (!Objects.equals(post.getAccount().getId(), viewerId)) sharedBlockReason = "Bài được đăng hộ tài khoản khác";
+        String editReason = sharedBlockReason != null ? sharedBlockReason : getEditBlockedReason(post);
+        String deleteReason = sharedBlockReason != null ? sharedBlockReason : getDeleteBlockedReason(post);
         String thumbnail = null;
         if (!post.getImages().isEmpty()) {
             PostImage image = post.getImages().getFirst();
@@ -309,17 +317,25 @@ public class PostManagementService {
                 editReason, deleteReason, pendingClaimCount);
     }
 
-    private String getEditBlockedReason(Post post, long viewerId) {
-        if (!Objects.equals(post.getAccount().getId(), viewerId)) return "Bài được đăng hộ tài khoản khác";
+    private String getEditBlockedReason(Post post) {
         if (claims.existsByPost_Id(post.getId())) return "Bài đã có yêu cầu nhận đồ";
         if (!"OPEN".equals(post.getStatus())) return "Bài không còn ở trạng thái mở";
         if ("HIDDEN".equals(post.getModerationStatus())) return "Bài đã bị ẩn bởi kiểm duyệt";
         return null;
     }
 
-    private String getDeleteBlockedReason(Post post, long viewerId) {
-        if (!Objects.equals(post.getAccount().getId(), viewerId)) return "Bài được đăng hộ tài khoản khác";
-        if (claims.existsByPost_IdAndStatusIn(post.getId(), Set.of("PENDING", "NEEDS_INFO", "APPROVED"))) return "Bài còn yêu cầu nhận đồ đang chờ duyệt hoặc đã được chấp thuận";
+    private String getDeleteBlockedReason(Post post) {
+        ErrorCode blockedError = getDeleteBlockedError(post);
+        return blockedError == null ? null : blockedError.getDefaultMessage();
+    }
+
+    private ErrorCode getDeleteBlockedError(Post post) {
+        if ("RETURNED".equals(post.getStatus())) {
+            return ErrorCode.POST_RETURNED_DELETE_BLOCKED;
+        }
+        if (claims.existsByPost_IdAndStatusIn(post.getId(), Set.of("PENDING", "NEEDS_INFO", "APPROVED"))) {
+            return ErrorCode.CLAIM_POST_DELETE_BLOCKED;
+        }
         return null;
     }
 

@@ -233,7 +233,9 @@ public class ClaimService {
                 image.getId(), storage.readUrl(image.getStorageKey(), null), image.getOriginalName(),
                 image.getMimeType(), image.getSizeBytes())).toList();
         var timeline = activities.findByClaim_IdOrderByCreatedAtAscIdAsc(id).stream()
-                .map(event -> new ClaimDetailDto.ActivityDto(event.getId(), event.getAction(), name(event.getActor()),
+                .map(event -> new ClaimDetailDto.ActivityDto(event.getId(),
+                        event.getActor() == null && "CONFIRM_RECEIPT".equals(event.getAction()) ? "AUTO_CONFIRM" : event.getAction(),
+                        event.getActor() == null ? "Hệ thống" : name(event.getActor()),
                         event.getFromStatus(), event.getToStatus(), event.getReason(), event.getCreatedAt())).toList();
         boolean open = routing.matches(claim, Set.of("OPEN"));
         String disputeOutcome = claim.isOffice() ? null : claims.findLatestDisputeOutcome(id);

@@ -1,5 +1,8 @@
 package com.example.base.service.claim;
 
+import com.example.base.dto.office.OfficeDtos.PriorAppeal;
+import com.example.base.dto.office.OfficeDtos.PriorAppealImage;
+import com.example.base.dto.office.OfficeDtos.PriorAppealReply;
 import com.example.base.entity.AccountRole;
 import com.example.base.entity.Claim;
 import com.example.base.entity.Post;
@@ -56,6 +59,38 @@ public class P2pClaimAppealService {
         public Submit(Long approvalId,String reason,UUID clientRequestId) { this(approvalId,reason,clientRequestId,null); }
     }
     public record Submitted(long reportId) {}
+
+    List<PriorAppeal> transferredEvidence(long claimId) {
+        return jdbc.query("""
+                select r.report_id, r.reason_label_snapshot, r.description
+                from p2p_claim_appeal appeal join report r using(report_id)
+                where appeal.appellant_claim_id=?
+                    and exists (select 1 from report_decision d
+                        where d.report_id=r.report_id and d.action='APPEAL_OFFICE_TRANSFER')
+                order by r.report_id desc
+                """, (rs, row) -> {
+            long reportId = rs.getLong("report_id");
+            var evidence = jdbc.query("""
+                    select evidence_id, storage_key, original_name from report_evidence
+                    where report_id=? order by sort_order
+                    """, (image, index) -> new PriorAppealImage(image.getLong(1), images.read(image.getString(2)), image.getString(3)), reportId);
+            var replies = jdbc.query("""
+                    select i.inquiry_id, i.question, i.response
+                    from report_inquiry i join report r using(report_id)
+                    where i.report_id=? and i.recipient_id=r.reporter_id and i.responded_at is not null
+                    order by i.responded_at desc, i.inquiry_id desc
+                    """, (reply, index) -> {
+                long inquiryId = reply.getLong("inquiry_id");
+                var attachments = jdbc.query("""
+                        select evidence_id, storage_key, original_name from report_reply_evidence
+                        where inquiry_id=? order by evidence_id
+                        """, (image, imageIndex) -> new PriorAppealImage(image.getLong(1), images.read(image.getString(2)), image.getString(3)), inquiryId);
+                return new PriorAppealReply(inquiryId, reply.getString("question"), reply.getString("response"), attachments);
+            }, reportId);
+            return new PriorAppeal(reportId, rs.getString("reason_label_snapshot"), rs.getString("description"), evidence, replies);
+        }, claimId);
+    }
+
     private record Approval(long id, long selectedClaimId, OffsetDateTime deadline, boolean pending, boolean upheld) {
         State stateAt(OffsetDateTime now) {
             if (pending) return State.UNDER_REVIEW;

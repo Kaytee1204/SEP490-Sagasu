@@ -17,3 +17,4 @@ export const reportTitles = {
 };
 
 export const reportStatuses = {OPEN:'Chờ xử lý',IN_REVIEW:'Đang xem xét',RESOLVED:'Đã giải quyết',REJECTED:'Đã bác bỏ',WITHDRAWN:'Đã rút'};
+export const officeTransferClosureLabel = 'Đã kết thúc · Văn phòng tiếp nhận';

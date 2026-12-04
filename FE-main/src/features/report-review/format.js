@@ -95,6 +95,7 @@ export const labels = {
   APPEAL_KEEP: "Giữ người đã duyệt",
   CUSTODY_CHECK: "Xác minh tình trạng món đồ",
   APPEAL_WITHDRAWN: "Người gửi đã rút tranh chấp",
+  APPEAL_OFFICE_TRANSFER: "Đã kết thúc · Văn phòng tiếp nhận",
   APPEAL_INSUFFICIENT: "Giữ người đã duyệt · Chưa đủ căn cứ",
   APPEAL_REJECT_CLAIM: "Yêu cầu nhận đồ sai · Chặn gửi lại",
   APPEAL_REQUIRE_REVIEW: "Yêu cầu xét lại người nhận",

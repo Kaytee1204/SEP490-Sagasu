@@ -8,7 +8,7 @@ import { useAuth } from '@/context/AuthContext';
 import Pagination from '@/components/common/Pagination';
 import useReportResource from '../hooks/useReportResource';
 import { getReportWorkspace } from '../api/reportApi';
-import { reportStatuses, reportTitles } from '../constants/reportConstants';
+import { officeTransferClosureLabel, reportStatuses, reportTitles } from '../constants/reportConstants';
 import { appealSteps, formatReportDate, reportDetailPath, reportsPath, reportSubject } from '../utils/reportUtils';
 import '../styles/Reports.css';
 
@@ -147,7 +147,7 @@ function ReportRow({ report, returnTo }) {
   const needsAction = report.needs_reply || report.needs_reopen;
   const isFinished = finished(report.status);
   const displayStatus = report.withdrawn ? 'WITHDRAWN' : report.status;
-  const state = report.needs_reply ? 'Cần bạn phản hồi'
+  const state = report.office_transfer_closed ? officeTransferClosureLabel : report.needs_reply ? 'Cần bạn phản hồi'
     : report.needs_reopen ? 'Cần xét lại người nhận' : appealSteps[report.appeal_step] || reportStatuses[displayStatus];
   const action = report.needs_reply ? 'Gửi thông tin bổ sung'
     : report.needs_reopen ? 'Xem việc cần làm' : report.appeal_step ? 'Xem bước tiếp theo' : isFinished ? 'Xem kết quả' : 'Xem tiến trình';

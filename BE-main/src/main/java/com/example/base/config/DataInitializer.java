@@ -105,7 +105,9 @@ public class DataInitializer {
             "db/migrations/42_p2p_receipt_reminder.sql",
             "db/migrations/43_office_intake_and_handover.sql",
             "db/migrations/44_report_submission_restrictions.sql",
-            "db/migrations/45_office_intake_post_snapshot.sql"
+            "db/migrations/45_office_intake_post_snapshot.sql",
+            "db/migrations/46_close_p2p_appeals_on_office_intake.sql",
+            "db/migrations/47_p2p_auto_complete_receipt.sql"
     );
 
     @Bean

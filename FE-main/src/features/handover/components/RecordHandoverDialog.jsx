@@ -89,7 +89,7 @@ export default function RecordHandoverDialog({ claim, onClose, onRecorded }) {
       <button type="button" aria-label="Đóng" disabled={busy} onClick={close}><X size={20} /></button></header>
     <form onSubmit={handleFormSubmit}>
       <div className="handover-record-context"><strong>{claim.postTitle}</strong><p>Người nhận: {claim.claimantName}</p></div>
-      <p>Sau khi ghi nhận, người nhận cần xác nhận đã nhận đúng đồ. Ghi nhận giao đồ không thể sửa hoặc rút lại.</p>
+      <p>Người nhận có 7 ngày để xác nhận hoặc báo sự cố. Hệ thống sẽ tự hoàn tất khi hết hạn nếu không có sự cố đang xử lý.</p>
       <div className="handover-record-field"><span>Ảnh bàn giao (bắt buộc)</span>
         <span className="claims-muted">{IMAGE_FORMATS} · Chọn từ 1 đến 5 ảnh, tối đa 5 MB mỗi ảnh · Đã chọn {files.length}/5</span>
         <ImageUploadButton label="Thêm ảnh bàn giao" disabled={busy||files.length>=5} onChange={pickImages} /></div>

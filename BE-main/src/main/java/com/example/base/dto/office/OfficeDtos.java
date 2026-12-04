@@ -72,12 +72,16 @@ public final class OfficeDtos {
     public record ClaimGroup(long postId,String title,String thumbnail,long claims,long people,long waiting,
                              OffsetDateTime latest,String stage) {}
     public record GroupedClaims(PageData<ClaimGroup> page, java.util.Map<String,Long> counts) {}
+    public record PriorAppealImage(long id, String url, String name) {}
+    public record PriorAppealReply(long id, String question, String response, List<PriorAppealImage> images) {}
+    public record PriorAppeal(long reportId, String reason, String description,
+                              List<PriorAppealImage> images, List<PriorAppealReply> replies) {}
     public record ClaimView(Long id, Long postId, String postTitle, String status, String channel,
         Long claimantId, String claimantName, String claimantEmail, String claimantPhone, String createdBy,
         String description, String evidenceNote, String privateIdentifiers, long version,
         OffsetDateTime createdAt, ReceiptView receipt, List<ClaimDetailDto.EvidenceDto> evidence,
         List<ClaimDetailDto.ActivityDto> activities, AppointmentView appointment, List<AnswerView> answers,
         String stage, OffsetDateTime collectionAt, boolean canReview, boolean ownRequest,
-        boolean canCancel, String priorWrongRecipientConclusion, String closeReason) {}
+        boolean canCancel, String priorWrongRecipientConclusion, String closeReason, List<PriorAppeal> priorP2pAppeals) {}
     public record ReviewResult(Long id, String status, String emailStatus) {}
 }
