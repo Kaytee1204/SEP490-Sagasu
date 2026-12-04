@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 public interface ItemReceiptRepository extends JpaRepository<ItemReceipt, Long>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<ItemReceipt> {
     Optional<ItemReceipt> findByPostId(Long postId);
@@ -71,6 +72,9 @@ public interface ItemReceiptRepository extends JpaRepository<ItemReceipt, Long>,
     List<ItemReceipt> findPublicIntakes(@Param("postIds") List<Long> postIds);
 
     boolean existsByPostId(Long postId);
+
+    @Query("select r.postId from ItemReceipt r where r.postId in :postIds")
+    Set<Long> findPostIdsWithReceipt(@Param("postIds") List<Long> postIds);
 
     @Query("select distinct r from ItemReceipt r join fetch r.category join fetch r.recordedBy left join fetch r.storageLocation left join fetch r.images where r.id in :ids")
     List<ItemReceipt> findQueueDetails(@Param("ids") List<Long> ids);

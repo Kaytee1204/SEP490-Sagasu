@@ -270,7 +270,7 @@ function ProcessingPanel({ data, busy, take, onAsk, onAction }) {
   const takeLabel = groupTransfer ? "Nhận bàn giao vụ việc" : isAppeal || isViolation ? "Nhận xử lý vụ việc" : "Nhận xử lý";
   const conclusion = data.decisions?.findLast(item => findings.includes(item.action)
     || ["OFFICE_ISSUE_CONFIRMED", "OFFICE_ISSUE_DISMISSED"].includes(item.action)
-    || ["APPEAL_WITHDRAWN", "APPEAL_KEEP", "APPEAL_INSUFFICIENT", "APPEAL_REJECT_CLAIM", "APPEAL_REQUIRE_REVIEW", "APPEAL_WRONG_RECIPIENT"].includes(item.action));
+    || ["APPEAL_WITHDRAWN", "APPEAL_OFFICE_TRANSFER", "APPEAL_KEEP", "APPEAL_INSUFFICIENT", "APPEAL_REJECT_CLAIM", "APPEAL_REQUIRE_REVIEW", "APPEAL_WRONG_RECIPIENT"].includes(item.action));
   const title = isClosed ? "Tiếp tục xử lý" : caseKind === "HANDOVER_ISSUE" ? "Kết quả bàn giao" : "Kết luận báo cáo";
   const structured = actions.some(value => findings.includes(value));
   const otherActions = actions.filter(value => !itemMeasures.includes(value));

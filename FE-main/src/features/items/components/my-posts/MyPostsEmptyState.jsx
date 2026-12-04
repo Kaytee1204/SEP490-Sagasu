@@ -3,7 +3,6 @@ import { Package, Plus } from 'lucide-react';
 
 const emptyTitles = {
   ACTIVE: 'Chưa có bài đang hoạt động',
-  PENDING: 'Chưa có bài chờ duyệt',
   HISTORY: 'Chưa có bài trong lịch sử',
 };
 

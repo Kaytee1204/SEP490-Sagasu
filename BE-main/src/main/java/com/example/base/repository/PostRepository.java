@@ -35,12 +35,19 @@ public interface PostRepository extends JpaRepository<Post, Long>, org.springfra
             @Param("fromTime") OffsetDateTime fromTime, @Param("untilTime") OffsetDateTime untilTime,
             Pageable pageable);
 
+    String MY_POST_IN_HISTORY = """
+            (p.moderationStatus in ('REJECTED','HIDDEN') or p.status in ('RETURNED','CLOSED')
+                or exists (select 1 from ItemReceipt r where r.postId=p.id))
+            """;
+
     String MY_POST_FILTER = """
             from Post p where p.createdBy.id=:authorId and p.deletedAt is null
               and (:filter='ALL' or p.moderationStatus=:filter
-                   or (:filter='ACTIVE' and p.moderationStatus='VISIBLE' and p.status not in ('RETURNED','CLOSED'))
-                   or (:filter='HISTORY' and (p.moderationStatus in ('REJECTED','HIDDEN')
-                       or (p.moderationStatus='VISIBLE' and p.status in ('RETURNED','CLOSED')))))
+                   or (:filter='ACTIVE' and not
+            """ + MY_POST_IN_HISTORY + """
+                   ) or (:filter='HISTORY' and
+            """ + MY_POST_IN_HISTORY + """
+                   ))
               and (:postType='ALL' or p.postType=:postType)
             """;
 

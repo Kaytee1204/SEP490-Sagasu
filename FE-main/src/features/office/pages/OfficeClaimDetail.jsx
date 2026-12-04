@@ -145,6 +145,20 @@ export default function OfficeClaimDetail({ mine = false }) {
                     </div>
                   )}
                 </section>
+                {claim.priorP2pAppeals?.length > 0 && <section className="of-panel">
+                  <h2>Bằng chứng từ tranh chấp P2P</h2>
+                  {claim.priorP2pAppeals.map(appeal => <details key={appeal.reportId} className="of-callout">
+                    <summary>Tranh chấp #{appeal.reportId}{appeal.reason && ` · ${appeal.reason}`}</summary>
+                    <p className="of-prose">{appeal.description}</p>
+                    <AppealGallery images={appeal.images} />
+                    {appeal.replies.length > 0 && <dl className="of-question-answers">
+                      {appeal.replies.map(reply => <div key={reply.id}>
+                        <dt>{reply.question}</dt>
+                        <dd><p className="of-prose">{reply.response}</p><AppealGallery images={reply.images} /></dd>
+                      </div>)}
+                    </dl>}
+                  </details>)}
+                </section>}
                 {!mine && <ReceiptInfo receipt={claim.receipt} />}
                 <OfficeClaimTimeline claim={claim} workflow={workflow} />
               </div>
@@ -235,4 +249,13 @@ export default function OfficeClaimDetail({ mine = false }) {
       </LoadState>
     </div>
   );
+}
+
+function AppealGallery({ images }) {
+  if (!images.length) return null;
+  return <div className="of-gallery">
+    {images.map(image => image.url && <a key={image.id} href={image.url} target="_blank" rel="noreferrer">
+      <img src={image.url} alt={image.name || "Ảnh bằng chứng"} loading="lazy" />
+    </a>)}
+  </div>;
 }

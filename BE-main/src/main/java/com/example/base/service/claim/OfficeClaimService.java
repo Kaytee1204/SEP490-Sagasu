@@ -377,7 +377,7 @@ public class OfficeClaimService {
             detail?activities.findByClaim_IdOrderByCreatedAtAscIdAsc(c.getId()).stream().map(e->new ClaimDetailDto.ActivityDto(e.getId(),e.getAction(),person(e.getActor()),e.getFromStatus(),e.getToStatus(),e.getReason(),e.getCreatedAt())).toList():List.of(),appointment,detail?c.getAnswers().stream().map(a->new AnswerView(a.getId(),a.getQuestionLabel(),a.getAnswerText(),a.getSectionTitle())).toList():List.of(),phase.stage(),phase.scheduledAt(),canReview,ownRequest,
             detail && ownRequest && ClaimService.canWithdrawOfficeRequest(c),
             detail && canReview ? claims.lastWrongRecipientConclusion(c.getId()) : null,
-            c.getCloseReason());
+            c.getCloseReason(), canInspect ? appeals.transferredEvidence(c.getId()) : List.of());
     }
 }
 

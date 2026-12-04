@@ -13,7 +13,7 @@ import { getReportWorkspaceDetail } from '../api/reportApi';
 import FinderAppealAction from '../components/FinderAppealAction';
 import ReportInquiryResponse from '../components/ReportInquiryResponse';
 import ReportProgress from '../components/ReportProgress';
-import { reportStatuses, reportTitles } from '../constants/reportConstants';
+import { officeTransferClosureLabel, reportStatuses, reportTitles } from '../constants/reportConstants';
 import { appealInstruction, appealSteps, formatReportDate, reportsPath, reportSubject } from '../utils/reportUtils';
 import '../styles/Reports.css';
 
@@ -24,6 +24,7 @@ const outcomeLabels = {
   APPEAL_KEEP: 'Giữ kết quả nhận đồ',
   APPEAL_ROUND_CLOSED: "Đã mở lại xét duyệt người nhận",
   APPEAL_WITHDRAWN: "Người gửi đã rút tranh chấp",
+  APPEAL_OFFICE_TRANSFER: 'Văn phòng đã tiếp nhận món đồ',
   APPEAL_INSUFFICIENT: 'Giữ người đã duyệt vì chưa đủ căn cứ thay đổi',
   APPEAL_REJECT_CLAIM: 'Yêu cầu bị bác và không thể gửi lại trên bài đăng này',
   APPEAL_REQUIRE_REVIEW: 'Quản lý đã yêu cầu xét lại người nhận',
@@ -95,6 +96,9 @@ function ReportDetail({ id }) {
   const isAppeal = report?.report_type === 'CLAIM_APPEAL';
   const concluded = report && ['RESOLVED', 'REJECTED'].includes(report.status);
   const displayStatus = report?.withdrawn ? 'WITHDRAWN' : report?.status;
+  const officeTransferClosed = report?.office_transfer_closed === true;
+  const statusLabel = officeTransferClosed ? officeTransferClosureLabel
+    : report?.appeal_step ? 'Tranh chấp đã có kết luận' : reportStatuses[displayStatus];
   const canWithdraw = report?.can_withdraw === true && Boolean(submission?.targetId);
   const timedInquiries = inquiries.filter(item => !item.responded_at && !item.closed_at);
   const nextDeadline = timedInquiries.reduce((soonest, item) => {
@@ -119,7 +123,8 @@ function ReportDetail({ id }) {
   const reviewClaims = isAppeal && !office && report.approval_reopened && report.post_owner && report.report_subject_id;
   const followUpPath = reviewClaims ? postClaimsPath(report.report_subject_id, 'PENDING')
     : claimPath && !report.needs_reopen && (handover && !office ? `${claimPath}#handover` : claimPath);
-  const followUpLabel = reviewClaims ? 'Xem yêu cầu chờ xét duyệt' : handover ? 'Theo dõi nhận đồ' : 'Xem yêu cầu nhận đồ';
+  const followUpLabel = officeTransferClosed ? 'Theo dõi hồ sơ tại văn phòng'
+    : reviewClaims ? 'Xem yêu cầu chờ xét duyệt' : handover ? 'Theo dõi nhận đồ' : 'Xem yêu cầu nhận đồ';
 
   function afterReply() {
     setReplySaved(true);
@@ -154,7 +159,7 @@ function ReportDetail({ id }) {
         <button type="button" className="btn btn-ghost" onClick={reload}>Thử tải lại</button>
       </div>}
       {report && <>
-        <ReportProgress status={displayStatus} appeal={isAppeal} />
+        <ReportProgress status={displayStatus} appeal={isAppeal} officeTransferClosed={officeTransferClosed} />
         <header className="report-card report-detail-overview">
           <div className="report-detail-heading">
             <div>
@@ -162,7 +167,7 @@ function ReportDetail({ id }) {
               <h1>{officeHandover ? 'Sự cố bàn giao tại văn phòng' : reportTitles[report.report_type] || 'Chi tiết báo cáo'}</h1>
             </div>
             <div className="report-detail-controls">
-              <span className={`report-state report-state-${displayStatus}`}>{report.appeal_step ? "Tranh chấp đã có kết luận" : reportStatuses[displayStatus]}</span>
+              <span className={`report-state report-state-${displayStatus}`}>{statusLabel}</span>
               {canWithdraw && <button type="button" className="btn btn-ghost report-withdraw-button" disabled={withdrawing}
                 onClick={() => { setWithdrawError(''); setWithdrawOpen(true); }}>Rút báo cáo</button>}
             </div>
@@ -200,7 +205,7 @@ function ReportDetail({ id }) {
               {!report.withdrawn && <strong>{measureLabels[report.applied_measure] || outcomeLabels[report.outcome] || reportStatuses[displayStatus]}</strong>}
               <p>{report.resolution_note || submission?.resolutionNote || 'Chưa có ghi chú kết luận.'}</p>
               {report.restriction_until && <p>Hết hạn lúc {formatReportDate(report.restriction_until)}</p>}
-              {report.resolved_at && <time dateTime={report.resolved_at}>{report.withdrawn ? 'Đã rút lúc' : 'Kết luận lúc'} {formatReportDate(report.resolved_at)}</time>}
+              {report.resolved_at && <time dateTime={report.resolved_at}>{officeTransferClosed ? 'Kết thúc lúc' : report.withdrawn ? 'Đã rút lúc' : 'Kết luận lúc'} {formatReportDate(report.resolved_at)}</time>}
             </div>}
             {concluded && report.outcome === 'HANDOVER_RETRY' && <p>Người nhặt hẹn giao lại với người đã được chấp thuận, sau đó ghi nhận lượt giao mới trong yêu cầu nhận đồ.</p>}
             {concluded && report.outcome === 'APPEAL_KEEP' && report.mine && !office && <p>Yêu cầu của bạn đã kết thúc. Bạn không thể gửi lại yêu cầu hoặc tranh chấp trên bài đăng này.</p>}

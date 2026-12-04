@@ -15,11 +15,11 @@ const warnings = {
     "Gỡ lệnh tạm dừng của báo cáo này. Lệnh từ báo cáo khác vẫn có hiệu lực.",
   HANDOVER_CORRECTION: "Hai bên sẽ nhận hướng dẫn riêng và có 12 giờ làm việc để phản hồi. Các câu hỏi trước đó được đóng. Hồ sơ tiếp tục mở để quản lý kiểm tra kết quả.",
   HANDOVER_VERIFY_HOLDER: "Ghi việc cần xác minh cho quản lý phụ trách. Hồ sơ tiếp tục nằm trong hàng Cần xử lý.",
-  HANDOVER_UNVERIFIED: "Đóng báo cáo và gửi lý do cho hai bên. Nếu đang chờ xác nhận bàn giao, người nhận có thể tiếp tục kiểm tra món đồ.",
+  HANDOVER_UNVERIFIED: "Đóng báo cáo và gửi lý do cho hai bên. Lượt giao chưa xác minh sẽ chờ người nhận xác nhận thủ công.",
   HANDOVER_COMPLETED:
     "Xác nhận đồ đã trả đúng người: hoàn tất bàn giao, đóng bài đăng và các yêu cầu đang chờ.",
   HANDOVER_CONTINUE:
-    "Cho phép người nhận tiếp tục xác nhận bàn giao. Báo cáo này được kết thúc, bằng chứng vẫn được giữ lại.",
+    "Kết thúc sự cố và cho người nhận thêm 7 ngày để xác nhận hoặc báo sự cố. Hệ thống sẽ tự hoàn tất khi hết hạn nếu không có sự cố đang xử lý.",
   HANDOVER_RETRY: "Hủy lượt giao hiện tại và giữ nguyên người đã được chấp thuận. Người nhặt có thể ghi nhận lượt giao mới.",
   HANDOVER_REOPEN: "Thu hồi chấp thuận, đưa hồ sơ về chờ xét duyệt và mở lại việc chọn người nhận.",
   CLAIM_VIOLATION_REJECT: "Bác hồ sơ được báo cáo và gửi lý do cho người yêu cầu.",

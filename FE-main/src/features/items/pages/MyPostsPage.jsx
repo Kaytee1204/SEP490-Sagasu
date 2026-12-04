@@ -13,7 +13,6 @@ import '../styles/MyPosts.css';
 
 const FILTERS = [
   { key: 'ACTIVE', label: 'Đang hoạt động' },
-  { key: 'PENDING', label: 'Chờ duyệt' },
   { key: 'HISTORY', label: 'Lịch sử' },
 ];
 const VALID_FILTERS = new Set(FILTERS.map(option => option.key));
@@ -51,11 +50,11 @@ export default function MyPostsPage({ embedded = false }) {
   const hasUrlState = ['page', 'filter', 'postType'].some(key => searchParams.has(key));
   const defaults = hasUrlState ? { page: 1, filter: DEFAULT_FILTER, postType: 'ALL' } : saved;
 
-  const rawUrlPage = searchParams.get('page');
-  const page = rawUrlPage && /^[1-9]\d*$/.test(rawUrlPage) && Number.isSafeInteger(Number(rawUrlPage))
-    ? Number(rawUrlPage) : defaults.page;
   const rawUrlFilter = searchParams.get('filter');
   const filter = rawUrlFilter ? normalizeFilter(rawUrlFilter) : defaults.filter;
+  const rawUrlPage = searchParams.get('page');
+  const page = (!rawUrlFilter || rawUrlFilter === filter) && rawUrlPage && /^[1-9]\d*$/.test(rawUrlPage)
+    && Number.isSafeInteger(Number(rawUrlPage)) ? Number(rawUrlPage) : defaults.page;
   const rawUrlPostType = searchParams.get('postType');
   const postType = VALID_POST_TYPES.has(rawUrlPostType) ? rawUrlPostType : defaults.postType;
 

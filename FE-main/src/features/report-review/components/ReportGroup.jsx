@@ -58,6 +58,12 @@ function OpenReport({ report, reportPath }) {
   </Link>;
 }
 
+function ReportTime({ report }) {
+  const resolvedAt = report.work_state === "HISTORY" && report.resolved_at;
+  const value = resolvedAt || report.created_at;
+  return <>{resolvedAt ? "Xử lý lúc" : "Gửi lúc"} <time dateTime={value}>{date(value)}</time></>;
+}
+
 export default function ReportGroup({ report, showReasonColumn, filters, reportPath, timeZone, revision }) {
   const [expanded, setExpanded] = useState(false);
   const contentId = useId();
@@ -106,7 +112,7 @@ export default function ReportGroup({ report, showReasonColumn, filters, reportP
               : <Link to={reportHref(report, reportPath)}>{title}</Link>}
             {!multiple && report.reporter && <small>Người báo cáo · {report.reporter}</small>}
             {person && <small>{target === "CLAIM" ? "Người yêu cầu" : target === "POST" ? "Người đăng" : "Người gửi"} · {person}</small>}
-            <small>Gửi lúc <time dateTime={report.created_at}>{date(report.created_at)}</time></small>
+            <small><ReportTime report={report} /></small>
           </div>
         </div>
       </td>
@@ -171,7 +177,7 @@ function Reports({ filters, reportPath, revision }) {
       <ul>{data.content.map(report => <li key={report.report_id}>
         <div>
           <strong>{report.reason_label_snapshot || labels[report.kind]}</strong>
-          <small>{report.reporter && `${report.reporter} · `}{date(report.created_at)} · {report.assignee || "Chưa phân công"}</small>
+          <small>{report.reporter && `${report.reporter} · `}<ReportTime report={report} /> · {report.assignee || "Chưa phân công"}</small>
         </div>
         <div className="rr-case-child-status">
           {report.status === "RESOLVED" && report.work_state !== "HISTORY" && report.kind === "CLAIM_APPEAL"

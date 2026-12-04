@@ -266,6 +266,14 @@ public class OfficeTransferService {
             }
             post.receiveAtOffice();
             claims.flush();
+            var closedAppeals = jdbc.queryForList(
+                "select * from close_p2p_appeals_on_office_intake(?,?)", post.getId(), actor.getId());
+            for (var appeal : closedAppeals) {
+                long reportId = number(appeal,"closed_report_id");
+                notifications.notifyUser(number(appeal,"reporter_id"), "REPORT_RESOLVED",
+                    "Tranh chấp đã kết thúc · Văn phòng tiếp nhận", (String) appeal.get("closure_note"),
+                    "/bao-cao/" + reportId + "#ket-qua", false);
+            }
             return receiptId;
     }
 

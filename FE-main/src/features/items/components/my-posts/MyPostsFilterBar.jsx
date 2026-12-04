@@ -13,8 +13,7 @@ export default function MyPostsFilterBar({
       <div className="my-posts-filters" role="group" aria-label="Lọc trạng thái bài đăng">
         {filters.map(option => {
           const count = statusCounts[option.key];
-          const isPendingHighlight = option.key === 'PENDING' && count > 0;
-          return <button key={option.key} type="button" data-attention={isPendingHighlight || undefined}
+          return <button key={option.key} type="button"
             aria-pressed={filter === option.key} onClick={() => onSelectFilter(option.key)}>
             {option.label}{typeof count === 'number' && ` (${count})`}
           </button>;

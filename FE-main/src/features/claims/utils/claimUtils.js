@@ -37,6 +37,7 @@ export const CLAIM_ACTION = {
   CANCEL: 'Hủy claim',
   HANDOVER: 'Người nhặt ghi nhận đã giao',
   CONFIRM_RECEIPT: 'Người nhận xác nhận đã nhận đồ',
+  AUTO_CONFIRM: 'Hệ thống tự hoàn tất do hết hạn xác nhận',
   AUTO_CLOSE: 'Hệ thống đóng do bài đã trao trả',
   REPORT_ISSUE: 'Báo sự cố bàn giao',
 };

@@ -87,7 +87,7 @@ public class AdminGovernanceService {
                     'CLAIM_' || ca.action as event_type,
                     true as success,
                     a.id as actor_id,
-                    coalesce(nullif(a.full_name, ''), a.email, 'Người dùng') as actor_name,
+                    coalesce(nullif(a.full_name, ''), a.email, 'Hệ thống') as actor_name,
                     coalesce(a.email, '—') as actor_email,
                     coalesce(a.role, 'USER') as actor_role,
                     '—' as ip_address,
