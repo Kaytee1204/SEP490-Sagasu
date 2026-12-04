@@ -1,4 +1,5 @@
 import { Check, ChevronRight, CircleDot, ClipboardList, History, X } from "lucide-react";
+import ImagePreviewGallery from "@/components/common/ImagePreviewGallery";
 import { officeApi } from "../api/officeApi";
 import useLoad from "../hooks/useLoad";
 import { claimActivityReason, date, labels, progressLabels } from "../officeUtils";
@@ -64,13 +65,10 @@ function SupplementDetails({ activity, request, entry, state }) {
       {!!images.length && (
         <>
           <h4>Ảnh đính kèm</h4>
-          <div className="of-gallery">
-            {images.map((image, index) => (
-              <a key={image.image_id} href={image.url} target="_blank" rel="noreferrer">
-                <img src={image.url} alt={image.original_name || `Ảnh bổ sung ${index + 1}`} loading="lazy" />
-              </a>
-            ))}
-          </div>
+          <ImagePreviewGallery className="of-gallery" title="Ảnh bổ sung"
+            images={images.map((image, index) => ({
+              id: image.image_id, url: image.url, name: image.original_name || `Ảnh bổ sung ${index + 1}`,
+            }))} />
         </>
       )}
       {state.loading && <p role="status" className="of-muted">Đang tải ảnh bổ sung…</p>}

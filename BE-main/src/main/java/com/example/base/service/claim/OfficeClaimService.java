@@ -68,12 +68,14 @@ public class OfficeClaimService {
         access.require(user, APPROVER);
         Post post = posts.findById(postId).orElseThrow(() -> bad("Không tìm thấy bài đăng."));
         ItemReceipt receipt = requireAcceptingClaims(post);
-        String cover = post.getImages().stream().findFirst()
-                .map(photo -> storage.readUrl(photo.getStorageKey(), photo.getImageUrl())).orElse(null);
+        var images = post.getImages().stream().map(photo -> new com.example.base.dto.office.OfficeWorkflowDtos.IntakePostImage(
+                photo.getId(), storage.readUrl(photo.getStorageKey(), photo.getImageUrl()),
+                storage.readUrl(photo.getOriginalStorageKey(), null))).toList();
+        String cover = images.isEmpty() ? null : images.getFirst().url();
         return new CounterItemPreview(post.getId(), receipt.getReceiptCode(), post.getTitle(),
                 post.getCategory().getName(), post.getDescription(), post.getLocationText(), post.getEventAt(),
                 receipt.getStorageLocation() == null ? null : receipt.getStorageLocation().getName(),
-                receipt.getReceivedAt(), cover);
+                receipt.getReceivedAt(), cover, images);
     }
 
     @Transactional(readOnly=true)

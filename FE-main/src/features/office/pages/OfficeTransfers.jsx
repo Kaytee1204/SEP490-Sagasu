@@ -163,7 +163,7 @@ export default function OfficeTransfers({ mine = false }) {
   if (mine) {
     return (
       <div className="office-page office-personal">
-        <PersonalOfficeHeader active="transfers" />
+        <PersonalOfficeHeader />
         <section className="of-panel">
           <div className="of-toolbar">
             <SearchBox

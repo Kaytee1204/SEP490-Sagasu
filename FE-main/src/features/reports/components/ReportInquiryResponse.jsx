@@ -3,6 +3,7 @@ import { reviewApi } from "@/features/report-review/api";
 import { formatReportDate } from "../utils/reportUtils";
 import useImageUploads from '@/hooks/useImageUploads';
 import ImageUploadButton from "@/components/common/ImageUploadButton";
+import ImagePreviewGallery from "@/components/common/ImagePreviewGallery";
 import LocalImagePreview from "@/components/common/LocalImagePreview";
 import { verificationLabels } from "@/features/report-review/format";
 import { Send, ShieldCheck } from "lucide-react";
@@ -62,11 +63,10 @@ export default function ReportInquiryResponse({ inquiry: i, canReply, overdue = 
           <h3>Thông tin bạn đã gửi</h3>
           <p>{i.response}</p>
           <time dateTime={i.responded_at}>{formatReportDate(i.responded_at)}</time>
-          {i.evidence?.length > 0 && <div className="report-evidence">
-            {i.evidence.map(image => <a href={image.url} key={image.evidence_id} target="_blank" rel="noreferrer">
-              <img src={image.url} alt={image.original_name || 'Ảnh đối chiếu'} loading="lazy" />
-            </a>)}
-          </div>}
+          {i.evidence?.length > 0 && <ImagePreviewGallery className="report-evidence" title="Ảnh đối chiếu"
+            images={i.evidence.map((image, index) => ({
+              id: image.evidence_id, url: image.url, name: image.original_name || `Ảnh đối chiếu ${index + 1}`,
+            }))} />}
         </>
       ) : sent ? <p role="status">Đã gửi phản hồi.</p> : overdue ? null : replyOpen ? (
         <form className="report-reply-form" onSubmit={submit}>

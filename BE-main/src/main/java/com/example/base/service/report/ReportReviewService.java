@@ -350,7 +350,7 @@ public class ReportReviewService {
     out.put("handoverSource", current.get("handoverSource"));
     out.put("appeal", appeal);
     if (!appeal.isEmpty()) {
-      out.put("approvedContext", context.withUrls(context.context(
+      out.put("approvedContext", context.withManagerImageUrls(context.context(
           Map.of("claim_id", appeal.get("approved_claim_id"), "report_id", reportId, "kind", kind))));
       if ("REJECTED".equals(r.get("status")) && Boolean.TRUE.equals(appeal.get("active"))) {
         out.put("approvalWindow", claimAppeals.handoverWindow(id(appeal, "post_id"), id(appeal, "approved_claim_id")));
@@ -367,8 +367,8 @@ public class ReportReviewService {
           from p2p_handover_issue where report_id=?
           """, reportId));
     }
-    out.put("current", context.withUrls(current));
-    out.put("snapshot", context.snapshot(reportId));
+    out.put("current", context.withManagerImageUrls(current));
+    out.put("snapshot", context.managerSnapshot(reportId));
     out.put("canTake", !officeTransferred && !conflict && open(r) && (activeReports.isEmpty()
         ? r.get("assigned_to") == null : !assigned && canTakeGroup(activeReports, assignmentReports, actor.getId())));
     boolean transfer = activeReports.stream().anyMatch(item ->

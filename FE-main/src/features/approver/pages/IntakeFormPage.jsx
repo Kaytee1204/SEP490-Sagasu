@@ -126,6 +126,12 @@ function ReceiptEditor({ receipt, categories, locations }) {
     const foundAt = form.foundAt ? new Date(`${form.foundAt}:00+07:00`) : null;
     if (!foundAt || !Number.isFinite(foundAt.getTime()) || foundAt.getTime() > Date.now()) nextErrors.foundAt = 'Thời gian phải hợp lệ và không ở tương lai.';
     if (!kept.length && !files.length) nextErrors.images = 'Thêm ít nhất một ảnh thực tế để lưu hồ sơ.';
+    const uploadBytes = files.reduce((total, image) => total + image.file.size + (image.redacted ? image.originalFile.size : 0), 0);
+    if (files.some((image) => image.file.size > 5 * 1024 * 1024)) {
+      nextErrors.images = 'Có ảnh vượt quá 5 MB sau khi che. Vui lòng chọn ảnh có dung lượng nhỏ hơn.';
+    } else if (uploadBytes > 27 * 1024 * 1024 - 64 * 1024) {
+      nextErrors.images = 'Tổng dung lượng ảnh gốc và ảnh đã che vượt giới hạn tải lên. Vui lòng giảm số lượng hoặc dung lượng ảnh.';
+    }
     setErrors(nextErrors); setError('');
     if (Object.keys(nextErrors).length) {
       formElement.current.querySelector(`[name="${Object.keys(nextErrors)[0]}"]`)?.focus();
@@ -136,7 +142,7 @@ function ReceiptEditor({ receipt, categories, locations }) {
     try {
       const body = { ...form, title: form.title.trim(), categoryId: Number(form.categoryId), storageLocationId: form.storageLocationId ? Number(form.storageLocationId) : null, foundAt: foundAt.toISOString(),
         keptImageIds: kept.map((image) => image.id), expectedUpdatedAt: receipt?.updatedAt || null };
-      const result = receipt ? await approverApi.update(receipt.id, body, files.map((image) => image.file)) : await approverApi.create(body, files.map((image) => image.file));
+      const result = receipt ? await approverApi.update(receipt.id, body, files) : await approverApi.create(body, files);
       setDirty(false);
       navigate(`/approver/receipts/${result.id}`, { replace: true, state: { receiptNotice: isEdit ? 'Đã lưu thay đổi của bạn.' : 'Đã lưu phiếu nháp. Kiểm tra thông tin trước khi xác nhận tiếp nhận.' } });
     } catch (failure) {

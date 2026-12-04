@@ -93,7 +93,7 @@ function AppRoutes() {
 
   return (
     <Routes>
-      <Route path="/van-phong/lich-hen" element={<Navigate to="/van-phong/claims" replace />} />
+      <Route path="/van-phong/lich-hen" element={<Navigate to="/claim-cua-toi?view=sent" replace />} />
       <Route path="/van-phong/hen-giao-do" element={<Navigate to="/van-phong/chuyen-giao" replace />} />
       {/* ── AUTH ROUTES (Dành cho tất cả các Role) ── */}
       <Route
@@ -121,7 +121,7 @@ function AppRoutes() {
           <Route path="/claims/:id" element={<LegacyClaimRedirect />} />
           <Route path="/bai-dang/:postId/claims/:claimId" element={<ClaimDetailPage />} />
           <Route path="/bai-dang/:id/claims" element={<PostClaimsPage />} />
-          <Route path="/van-phong/claims" element={<OfficeClaimList mine />} />
+          <Route path="/van-phong/claims" element={<Navigate to="/claim-cua-toi?view=sent" replace />} />
           <Route path="/van-phong/claims/:id" element={<OfficeClaimDetail mine />} />
           <Route path="/van-phong/chuyen-giao" element={<OfficeTransfers mine />} />
           <Route path="/van-phong/chuyen-giao/:id" element={<OfficeTransferDetailPage mine />} />

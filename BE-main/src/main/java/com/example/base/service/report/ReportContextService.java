@@ -148,7 +148,7 @@ public class ReportContextService {
       result.put(
         "postImages",
         jdbc.queryForList(
-          "select storage_key,image_url from post_image where post_id=? order by sort_order",
+          "select storage_key,image_url,original_storage_key from post_image where post_id=? order by sort_order",
           post
         )
       );
@@ -307,24 +307,38 @@ public class ReportContextService {
   @SuppressWarnings("unchecked")
   public void retainAssets(long reportId, Object value, String source) {
     if (value instanceof Map<?, ?> row) {
-      Object key = row.get("storage_key");
-      if (key instanceof String s && !s.isBlank()) jdbc.update(
-        "insert into report_asset(report_id,storage_key,original_name,source) values(?,?,?,?) on conflict do nothing",
-        reportId,
-        s,
-        row.get("original_name"),
-        source
-      );
+      retainAsset(reportId, row.get("storage_key"), row.get("original_name"), source);
+      retainAsset(reportId, row.get("original_storage_key"), null, source);
       row.values().forEach(v -> retainAssets(reportId, v, source));
     } else if (value instanceof List<?> list) list.forEach(v ->
       retainAssets(reportId, v, source)
     );
   }
 
+  private void retainAsset(long reportId, Object key, Object name, String source) {
+    if (key instanceof String value && !value.isBlank()) jdbc.update(
+      "insert into report_asset(report_id,storage_key,original_name,source) values(?,?,?,?) on conflict do nothing",
+      reportId, value, name, source
+    );
+  }
+
   public Object withUrls(Object value) {
+    return withUrls(value, false);
+  }
+
+  Object withManagerImageUrls(Object value) {
+    return withUrls(value, true);
+  }
+
+  private Object withUrls(Object value, boolean includeOriginals) {
     if (value instanceof Map<?, ?> map) {
       var out = new LinkedHashMap<String, Object>();
-      map.forEach((k, v) -> out.put(k.toString(), withUrls(v)));
+      map.forEach((k, v) -> {
+        if (!"original_storage_key".equals(k)) out.put(k.toString(), withUrls(v, includeOriginals));
+      });
+      if (includeOriginals && map.get("original_storage_key") instanceof String key && !key.isBlank()) {
+        out.put("originalUrl", storage.readUrl(key, null));
+      }
       if (map.containsKey("storage_key")) {
         out.put(
           "url",
@@ -339,19 +353,19 @@ public class ReportContextService {
     }
     if (value instanceof List<?> list) return list
       .stream()
-      .map(this::withUrls)
+      .map(item -> withUrls(item, includeOriginals))
       .toList();
     return value;
   }
 
-  public Map<String, Object> snapshot(long id) {
+  Map<String, Object> managerSnapshot(long id) {
     var row = one(
       "select captured_at,capture_source,payload::text from report_snapshot where report_id=?",
       id
     );
     if (!row.isEmpty()) row.put(
       "payload",
-      withUrls(parse((String) row.get("payload")))
+      withManagerImageUrls(parse((String) row.get("payload")))
     );
     return row;
   }

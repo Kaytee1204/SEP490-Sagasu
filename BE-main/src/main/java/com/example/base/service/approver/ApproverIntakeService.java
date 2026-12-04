@@ -27,6 +27,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 @RequiredArgsConstructor
@@ -57,22 +58,36 @@ public class ApproverIntakeService {
     }
 
     @Transactional(readOnly = true)
-    public ReceiptDto detail(long id, CustomUserDetails user) { return dto(owned(id, approverId(user))); }
+    public ReceiptDto detail(long id, CustomUserDetails user) {
+        long owner = approverId(user);
+        ItemReceipt receipt = findReceipt(id);
+        if ("ACCEPTED".equals(receipt.getReviewStatus())
+                && Set.of("IN_STORAGE", "RETURNED").contains(receipt.getStatus())) {
+            return dto(receipt);
+        }
+        return dto(requireOwner(receipt, owner));
+    }
 
     public ReceiptDto create(SaveReceiptRequest request, List<MultipartFile> files, CustomUserDetails user) {
+        return create(request, files, null, null, user);
+    }
+
+    public ReceiptDto create(SaveReceiptRequest request, List<MultipartFile> files, List<MultipartFile> originalFiles,
+                             List<Integer> originalImageIndexes, CustomUserDetails user) {
         long owner = approverId(user);
         if (!request.keptImageIds().isEmpty()) throw invalidImages();
         validateInput(request);
         List<ValidatedImage> images = validator.validate(files);
         requireImageCount(images.size());
+        var originals = validateOriginals(originalFiles, originalImageIndexes, images.size());
         List<String> keys = new ArrayList<>();
         try {
-            upload(owner, images, keys);
+            var uploaded = upload(owner, images, originals, keys);
             return new TransactionTemplate(transactionManager).execute(tx -> {
                 Account account = activeApprover(owner);
                 ItemReceipt receipt = ItemReceipt.walkInDraft("REC-" + UUID.randomUUID().toString().replace("-", "").toUpperCase(Locale.ROOT), account);
                 editFields(receipt, request);
-                attach(receipt, images, keys, 0);
+                attach(receipt, images, uploaded, 0);
                 receipts.saveAndFlush(receipt);
                 entityManager.refresh(receipt);
                 return dto(receipt);
@@ -81,10 +96,16 @@ public class ApproverIntakeService {
     }
 
     public ReceiptDto update(long id, SaveReceiptRequest request, List<MultipartFile> files, CustomUserDetails user) {
+        return update(id, request, files, null, null, user);
+    }
+
+    public ReceiptDto update(long id, SaveReceiptRequest request, List<MultipartFile> files, List<MultipartFile> originalFiles,
+                             List<Integer> originalImageIndexes, CustomUserDetails user) {
         long owner = approverId(user);
         validateInput(request);
         List<ValidatedImage> images = validator.validate(files);
         requireImageCount(request.keptImageIds().size() + images.size());
+        var originals = validateOriginals(originalFiles, originalImageIndexes, images.size());
         // Short preflight avoids uploading files for an already invalid/stale request.
         new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
             ItemReceipt current = owned(id, owner);
@@ -95,7 +116,7 @@ public class ApproverIntakeService {
         List<String> keys = new ArrayList<>();
         Saved saved;
         try {
-            upload(owner, images, keys);
+            var uploaded = upload(owner, images, originals, keys);
             saved = new TransactionTemplate(transactionManager).execute(tx -> {
                 activeApprover(owner);
                 ItemReceipt receipt = lock(id, owner);
@@ -103,12 +124,13 @@ public class ApproverIntakeService {
                 requireCurrent(receipt, request.expectedUpdatedAt());
                 validateKept(receipt, request.keptImageIds());
                 List<String> removed = receipt.getImages().stream().filter(i -> !request.keptImageIds().contains(i.getId()))
-                        .map(ItemReceiptImage::getStorageKey).toList();
+                        .flatMap(i -> Stream.of(i.getStorageKey(), i.getOriginalStorageKey()))
+                        .filter(Objects::nonNull).toList();
                 // Append above every old position: IDENTITY inserts can precede orphan deletes.
                 int nextOrder = receipt.getImages().stream().mapToInt(ItemReceiptImage::getSortOrder).max().orElse(-1) + 1;
                 editFields(receipt, request);
                 receipt.retainImages(request.keptImageIds());
-                attach(receipt, images, keys, nextOrder);
+                attach(receipt, images, uploaded, nextOrder);
                 receipts.flush();
                 entityManager.refresh(receipt);
                 return new Saved(dto(receipt), removed);
@@ -171,8 +193,12 @@ public class ApproverIntakeService {
     }
 
     private ItemReceipt owned(long id, long owner) {
+        return requireOwner(findReceipt(id), owner);
+    }
+
+    private ItemReceipt findReceipt(long id) {
         if (id < 1) throw new AppException(ErrorCode.BAD_REQUEST, "Mã phiếu không hợp lệ");
-        return requireOwner(receipts.findIntake(id).orElseThrow(() -> new AppException(ErrorCode.RECEIPT_NOT_FOUND)), owner);
+        return receipts.findIntake(id).orElseThrow(() -> new AppException(ErrorCode.RECEIPT_NOT_FOUND));
     }
 
     private ItemReceipt lock(long id, long owner) {
@@ -219,15 +245,42 @@ public class ApproverIntakeService {
                 request.foundLocation(), request.foundAt(), request.privateIdentifiers(), request.note());
         if (request.itemSummary() != null) receipt.recordItems(request.itemSummary());
     }
-    private void upload(long owner, List<ValidatedImage> images, List<String> keys) {
-        for (ValidatedImage image : images) {
-            String key = "receipts/" + owner + "/" + UUID.randomUUID() + "." + image.extension();
-            keys.add(key);
-            storage.put(key, image.bytes(), image.mime());
+    private Map<Integer, ValidatedImage> validateOriginals(List<MultipartFile> files, List<Integer> indexes, int imageCount) {
+        List<Integer> positions = indexes == null ? List.of() : indexes;
+        int fileCount = files == null ? 0 : files.size();
+        if (positions.size() != fileCount || new HashSet<>(positions).size() != fileCount
+                || positions.stream().anyMatch(i -> i == null || i < 0 || i >= imageCount)) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Ảnh gốc phải đi kèm đúng ảnh đã che. Vui lòng kiểm tra lại danh sách ảnh.");
         }
+        if (fileCount == 0) return Map.of();
+        List<ValidatedImage> originals = validator.validate(files);
+        Map<Integer, ValidatedImage> result = new HashMap<>();
+        for (int i = 0; i < positions.size(); i++) result.put(positions.get(i), originals.get(i));
+        return result;
     }
-    private void attach(ItemReceipt receipt, List<ValidatedImage> images, List<String> keys, int start) {
-        for (int i = 0; i < images.size(); i++) receipt.addImage(new ItemReceiptImage(keys.get(i), start + i, images.get(i).mime(), images.get(i).bytes().length));
+    private List<ImageKeys> upload(long owner, List<ValidatedImage> images, Map<Integer, ValidatedImage> originals, List<String> keys) {
+        String prefix = "receipts/" + owner + "/";
+        List<ImageKeys> uploaded = new ArrayList<>();
+        for (int i = 0; i < images.size(); i++) {
+            String key = uploadImage(prefix, images.get(i), keys);
+            ValidatedImage original = originals.get(i);
+            String originalKey = original == null ? null : uploadImage(prefix + "originals/", original, keys);
+            uploaded.add(new ImageKeys(key, originalKey));
+        }
+        return uploaded;
+    }
+    private String uploadImage(String prefix, ValidatedImage image, List<String> keys) {
+        String key = prefix + UUID.randomUUID() + "." + image.extension();
+        keys.add(key);
+        storage.put(key, image.bytes(), image.mime());
+        return key;
+    }
+    private void attach(ItemReceipt receipt, List<ValidatedImage> images, List<ImageKeys> keys, int start) {
+        for (int i = 0; i < images.size(); i++) {
+            ImageKeys pair = keys.get(i);
+            ValidatedImage image = images.get(i);
+            receipt.addImage(new ItemReceiptImage(pair.publicKey(), pair.originalKey(), start + i, image.mime(), image.bytes().length));
+        }
     }
     private void cleanup(List<String> keys) {
         for (String key : keys) try { storage.delete(key); } catch (RuntimeException ex) { log.warn("Could not clean up receipt image {}", key); }
@@ -244,4 +297,5 @@ public class ApproverIntakeService {
         return mapper.detail(r);
     }
     private record Saved(ReceiptDto receipt, List<String> removedKeys) {}
+    private record ImageKeys(String publicKey, String originalKey) {}
 }

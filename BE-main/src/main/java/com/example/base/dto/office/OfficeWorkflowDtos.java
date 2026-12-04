@@ -10,7 +10,7 @@ import java.util.UUID;
 public final class OfficeWorkflowDtos {
     private OfficeWorkflowDtos() {}
     public record CounterPerson(long id,String name,String email) {}
-    public record IntakePostImage(long id, String url) {}
+    public record IntakePostImage(long id, String url, String originalUrl) {}
     public record IntakePost(String title, String description, Long categoryId, String categoryName,
             OffsetDateTime updatedAt, List<IntakePostImage> images) {}
     public record IntakePostUpdate(@NotNull OffsetDateTime expectedUpdatedAt,

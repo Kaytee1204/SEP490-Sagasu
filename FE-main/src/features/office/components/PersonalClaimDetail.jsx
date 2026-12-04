@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Package, ArrowLeft } from 'lucide-react';
 import Badge from './Badge';
 import OfficeReturnPanel from './OfficeReturnPanel';
@@ -7,8 +7,13 @@ import OfficeClaimTimeline from './OfficeClaimTimeline';
 import { date } from '../officeUtils';
 import ClaimAppealPanel from '@/features/claims/components/ClaimAppealPanel';
 import CancelClaimDialog from '@/features/claims/components/CancelClaimDialog';
+import ImagePreviewGallery from '@/components/common/ImagePreviewGallery';
 
 export default function PersonalClaimDetail({ claim, workflow, onChanged }) {
+  const location = useLocation();
+  const returnTo = location.state?.claimListReturn;
+  const backPath = typeof returnTo === 'string' && /^\/claim-cua-toi(?:\?|$)/.test(returnTo)
+    ? returnTo : '/claim-cua-toi?view=sent';
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [now, setNow] = useState(Date.now);
   const ended = ['COMPLETED','REJECTED','CANCELLED','CLOSED'].includes(claim.status);
@@ -25,7 +30,7 @@ export default function PersonalClaimDetail({ claim, workflow, onChanged }) {
     };
   }, [reportDeadline]);
   return <div className="op-detail-content">
-    <Link className="op-back" to="/van-phong/claims"><ArrowLeft size={16}/> Nhận đồ tại văn phòng</Link>
+    <Link className="op-back" to={backPath}><ArrowLeft size={16}/> Về danh sách yêu cầu nhận đồ</Link>
     <header className="op-item-heading">
       <span className="op-item-icon"><Package size={26} aria-hidden="true" /></span>
       <div className="op-item-title">
@@ -43,7 +48,16 @@ export default function PersonalClaimDetail({ claim, workflow, onChanged }) {
     {withdrawOpen && claim.canCancel && <CancelClaimDialog claim={claim} onClose={() => setWithdrawOpen(false)}
       onCancelled={() => { setWithdrawOpen(false); onChanged(); }} />}
     <section className="of-panel"><h2>Thông tin yêu cầu</h2><dl className="of-facts"><div><dt>Người yêu cầu nhận đồ</dt><dd>{claim.claimantName}</dd></div><div><dt>Email liên hệ</dt><dd>{claim.claimantEmail || 'Chưa cung cấp'}</dd></div><div><dt>Điện thoại</dt><dd>{claim.claimantPhone || 'Chưa cung cấp'}</dd></div>{claim.channel === 'COUNTER' && <div><dt>Nhân viên tạo yêu cầu</dt><dd>{claim.createdBy}</dd></div>}</dl></section>
-    <section className="of-panel"><h2>Căn cứ sở hữu đã gửi</h2><p className="of-prose">{claim.description}</p><dl className="of-question-answers">{(claim.answers || []).map(a=><div key={a.id}><dt>{a.question}</dt><dd className="of-prose">{a.answer}</dd></div>)}</dl>{claim.evidenceNote && <p className="of-callout of-prose">{claim.evidenceNote}</p>}<div className="of-gallery">{(claim.evidence || []).map(e=><a key={e.id} href={e.url} target="_blank" rel="noreferrer"><img src={e.url} alt={e.originalName || 'Bằng chứng sở hữu'}/></a>)}</div></section>
+    <section className="of-panel">
+      <h2>Căn cứ sở hữu đã gửi</h2>
+      <p className="of-prose">{claim.description}</p>
+      <dl className="of-question-answers">{(claim.answers || []).map(a => <div key={a.id}><dt>{a.question}</dt><dd className="of-prose">{a.answer}</dd></div>)}</dl>
+      {claim.evidenceNote && <p className="of-callout of-prose">{claim.evidenceNote}</p>}
+      <ImagePreviewGallery className="of-gallery" title="Ảnh bằng chứng sở hữu"
+        images={(claim.evidence || []).map((image, index) => ({
+          id: image.id, url: image.url, name: image.originalName || `Ảnh bằng chứng ${index + 1}`,
+        }))} />
+    </section>
     {ended && claim.appointment && <details className="of-panel op-history"><summary>Lịch hẹn trước đây</summary><dl className="of-facts"><div><dt>Thời gian hẹn</dt><dd>{date(claim.appointment.scheduledAt)}</dd></div><div><dt>Địa điểm nhận đồ</dt><dd>{claim.appointment.location}</dd></div></dl><p>Lịch hẹn thuộc yêu cầu đã kết thúc.</p></details>}
     <OfficeClaimTimeline claim={claim} workflow={workflow} mine />
   </div>;

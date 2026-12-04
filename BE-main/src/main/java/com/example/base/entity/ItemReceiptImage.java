@@ -16,6 +16,7 @@ public class ItemReceiptImage {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "item_receipt_id") private ItemReceipt receipt;
     @Column(name = "storage_key", nullable = false, columnDefinition = "text") private String storageKey;
+    @Column(name = "original_storage_key", columnDefinition = "text") private String originalStorageKey;
     @Column(name = "image_url", columnDefinition = "text") private String imageUrl;
     @Column(name = "sort_order", nullable = false) private int sortOrder;
     @Column(name = "mime_type", length = 100) private String mimeType;
@@ -24,7 +25,11 @@ public class ItemReceiptImage {
     @Column(name = "created_at", nullable = false, updatable = false) private OffsetDateTime createdAt;
 
     public ItemReceiptImage(String key, int order, String mime, long size) {
+        this(key, null, order, mime, size);
+    }
+    public ItemReceiptImage(String key, String originalKey, int order, String mime, long size) {
         storageKey = key; sortOrder = order; mimeType = mime; sizeBytes = size;
+        originalStorageKey = originalKey;
         createdAt = OffsetDateTime.now();
     }
     public static ItemReceiptImage intakeEvidence(String key,int order,String mime,long size) {

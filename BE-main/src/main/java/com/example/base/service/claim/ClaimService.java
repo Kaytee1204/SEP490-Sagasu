@@ -46,6 +46,7 @@ public class ClaimService {
     private final com.example.base.service.chat.ChatConversationService chatConversations;
     private final com.example.base.service.notification.NotificationService notifications;
     private final com.example.base.service.office.OfficeReturnService officeReturns;
+    private final com.example.base.service.office.OfficeClaimProgress officeProgress;
 
     public ClaimResultDto submit(long postId, SubmitClaimRequest request, List<MultipartFile> files, CustomUserDetails user) {
         return create(postId, null, request, files, user);
@@ -143,8 +144,9 @@ public class ClaimService {
         Account actor = activeActor(user);
         var paging = pageable(page, size);
         String selectedStatus = filter(status);
-        String scope = sent ? "c.claimant.id=:actorId" : "c.post.account.id=:actorId";
-        String where = " from Claim c where c.claimType='P2P' and " + scope
+        String scope = sent ? "c.claimant.id=:actorId and c.claimType in ('P2P','OFFICE')"
+                : "c.post.account.id=:actorId and c.claimType='P2P'";
+        String where = " from Claim c where " + scope
                 + " and (:postId is null or c.post.id=:postId)";
         var count = entityManager.createQuery("select count(distinct c.post.id)" + where
                 + " and (:status='ALL' or c.status=:status or (:status='HISTORY' and c.status in ('COMPLETED','REJECTED','CANCELLED','CLOSED')))", Long.class)
@@ -156,10 +158,12 @@ public class ClaimService {
                 .setFirstResult((int) paging.getOffset()).setMaxResults(size).getResultList();
         if (ids.isEmpty()) return new ClaimPostGroupDto.PageData(List.of(), page, size, count, (int) Math.ceil((double) count / size));
         var records = entityManager.createQuery("select c from Claim c join fetch c.post p join fetch p.account"
-                + " join fetch c.claimant where c.claimType='P2P' and " + scope
+                + " join fetch c.claimant where " + scope
                 + " and c.post.id in :ids order by c.createdAt desc, c.id desc", Claim.class)
                 .setParameter("actorId", actor.getId()).setParameter("ids", ids).getResultList();
-        var summaries = page(new org.springframework.data.domain.PageImpl<>(records), 1, records.size()).content();
+        var officeIds = sent ? records.stream().filter(Claim::isOffice).map(Claim::getId).toList() : List.<Long>of();
+        var stages = officeIds.isEmpty() ? Map.<Long, String>of() : officeProgress.stages(officeIds);
+        var summaries = page(new org.springframework.data.domain.PageImpl<>(records), 1, records.size(), stages).content();
         var groups = ids.stream().map(postId -> {
             var items = summaries.stream().filter(c -> c.postId().equals(postId)).toList();
             var first = items.getFirst();
@@ -580,6 +584,9 @@ public class ClaimService {
         return PageRequest.of(page - 1, size);
     }
     private ClaimPageDto page(Page<Claim> result, int page, int size) {
+        return page(result, page, size, Map.of());
+    }
+    private ClaimPageDto page(Page<Claim> result, int page, int size, Map<Long, String> officeStages) {
         Map<Long, String> thumbnails = new HashMap<>();
         Map<Long, String> disputeOutcomes = new HashMap<>();
         var p2pClaimIds = result.getContent().stream()
@@ -605,7 +612,7 @@ public class ClaimService {
                 c.getPost().getTitle(), name(c.getClaimant()), name(c.getPost().getAccount()), c.getStatus(),
                 c.getCreatedAt(), c.getUpdatedAt(), c.getClaimType(), c.getCloseReason(),
                 c.getDescription().substring(0, Math.min(c.getDescription().length(), 180)),
-                thumbnails.get(c.getPost().getId()), disputeOutcomes.get(c.getId()))).toList(),
+                thumbnails.get(c.getPost().getId()), disputeOutcomes.get(c.getId()), officeStages.get(c.getId()))).toList(),
                 page, size, result.getTotalElements(), result.getTotalPages());
     }
     private String name(Account account) { return account.getFullName() == null || account.getFullName().isBlank() ? "Thành viên" : account.getFullName(); }

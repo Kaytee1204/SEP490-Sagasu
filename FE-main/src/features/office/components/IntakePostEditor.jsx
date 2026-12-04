@@ -1,4 +1,5 @@
 import { receiptApi } from "@/features/receipt/api/receiptApi";
+import ImagePreviewGallery from "@/components/common/ImagePreviewGallery";
 import useLoad from "../hooks/useLoad";
 import EvidencePicker from "./EvidencePicker";
 import Notice from "./Notice";
@@ -19,8 +20,8 @@ function OriginalPost({ post, original }) {
     </dl>
     {original.images.some(image => image.url) && <div>
       <h4>Ảnh lúc gửi yêu cầu</h4>
-      <div className="of-gallery">{original.images.filter(image => image.url).map((image, index) =>
-        <a key={image.id} href={image.url} target="_blank" rel="noreferrer"><img src={image.url} alt={`Ảnh lúc gửi yêu cầu ${index + 1}`} /></a>)}</div>
+      <ImagePreviewGallery className="of-gallery" title="Ảnh lúc gửi yêu cầu"
+        images={original.images.map((image, index) => ({ ...image, name: `Ảnh lúc gửi yêu cầu ${index + 1}` }))} />
     </div>}
   </details>;
 }
@@ -46,12 +47,18 @@ export default function IntakePostEditor({ post, original, draft, setDraft, file
     <label>Mô tả công khai *<textarea rows={4} required maxLength={10000} disabled={disabled} value={draft.description}
       onChange={event => change("description", event.target.value)} /></label>
     {!!post.images.length && <div><h4>Ảnh trên bài đăng hiện tại</h4>
-      <div className="of-intake-post-photos">{post.images.map((image, index) => <div key={image.id}>
-        {image.url && <a href={image.url} target="_blank" rel="noreferrer"><img src={image.url} alt={`Ảnh công khai ${index + 1}`} /></a>}
+      <ImagePreviewGallery title="Ảnh trên bài đăng hiện tại"
+        images={post.images.map((image, index) => ({ ...image, name: `Ảnh công khai ${index + 1}` }))}>
+        {openImage => <div className="of-intake-post-photos">{post.images.map((image, index) => <div key={image.id}>
+        {image.url && <button type="button" className="image-preview-trigger" onClick={() => openImage(image.id)}
+          aria-label={`Xem ảnh công khai ${index + 1}`}><img src={image.url} alt={`Ảnh công khai ${index + 1}`} /></button>}
+        {image.originalUrl && <button type="button" className="image-preview-original" onClick={() => openImage(image.id, true)}
+          aria-label={`Xem ảnh gốc ${index + 1}`}>Xem ảnh gốc</button>}
         <label className="of-check"><input type="checkbox" checked={draft.keptImageIds.includes(image.id)} disabled={disabled}
           onChange={event => change("keptImageIds", post.images.filter(photo => photo.id === image.id ? event.target.checked : draft.keptImageIds.includes(photo.id)).map(photo => photo.id))} />
           <span>Giữ ảnh {index + 1}</span></label>
-      </div>)}</div>
+        </div>)}</div>}
+      </ImagePreviewGallery>
     </div>}
     <EvidencePicker files={files} setFiles={setFiles} disabled={disabled} onProcessing={onProcessing}
       label="Thêm ảnh công khai" hint="Ảnh này hiển thị trên bài đăng. Vui lòng tránh để lộ giấy tờ, thông tin liên hệ hoặc dấu hiệu dùng để xác minh chủ sở hữu." />

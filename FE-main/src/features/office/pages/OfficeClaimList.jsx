@@ -1,23 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { ArrowRight, ArrowUpDown, Calendar, Filter, Inbox, Plus, RotateCcw, Search, SlidersHorizontal } from "lucide-react";
 import { officeApi } from "../api/officeApi";
-import { date, labels, progressLabels } from "../officeUtils";
+import { date, progressLabels } from "../officeUtils";
 import { TIME_RANGE_OPTIONS, claimShortDate } from "@/features/claims/utils/claimUtils";
 import { ClaimPostThumbnail } from "@/features/claims/components/ClaimListShared";
 import "@/features/claims/pages/MyClaimsPage.css";
 import useLoad from "../hooks/useLoad";
 import Badge from "../components/Badge";
 import LoadState from "../components/LoadState";
-import Empty from "../components/Empty";
-import SearchBox from "../components/SearchBox";
-import Select from "../components/Select";
 import Pager from "../components/Pager";
 import ClaimProgress from "../components/ClaimProgress";
-import PersonalOfficeHeader from "../components/PersonalOfficeHeader";
-import PersonalClaimCards from "../components/PersonalClaimCards";
 import "../Office.css";
-import "../PersonalOffice.css";
 import "../StaffWorkspace.css";
 
 const STAFF_CLAIM_TABS = [
@@ -38,18 +32,10 @@ const DEFAULT_FILTERS = {
   sort: "NEWEST",
 };
 
-export default function OfficeClaimList({ mine = false }) {
+export default function OfficeClaimList() {
   const { postId } = useParams();
-  const grouped = !mine && !postId;
-  const filterKey = `office-claims-filters:${mine ? 'true' : postId || 'groups'}`;
-  const location = useLocation();
-  const returnTo = location.state?.officeClaimReturn;
-  const backPath =
-    typeof returnTo === "string" &&
-    (returnTo === "/claim-cua-toi" || returnTo.startsWith("/claim-cua-toi?"))
-      ? returnTo
-      : "/claim-cua-toi?view=sent";
-
+  const grouped = !postId;
+  const filterKey = `office-claims-filters:${postId || 'groups'}`;
   const [filters, setFilters] = useState(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(filterKey));
@@ -73,19 +59,19 @@ export default function OfficeClaimList({ mine = false }) {
 
   const since = useMemo(() => timeFilterStart(filters.timeRange), [filters.timeRange]);
   const apiParams = { page: filters.page, q: filters.q, status: filters.status };
-  if (!mine) Object.assign(apiParams, {
+  Object.assign(apiParams, {
     stage: filters.stage, channel: filters.channel, since,
     oldest: filters.sort === "OLDEST",
   });
   const loaded = useLoad(
     () => grouped ? officeApi.claimGroups(apiParams)
-      : postId ? officeApi.claimsForPost(postId, apiParams) : officeApi.claims(apiParams, true),
+      : officeApi.claimsForPost(postId, apiParams),
     JSON.stringify(apiParams) + filterKey,
   );
   const tabCounts = grouped ? loaded.data?.counts : null;
   const state = grouped ? { ...loaded, data: loaded.data?.page } : loaded;
 
-  const base = mine ? "/van-phong/claims" : "/approver/office-claims";
+  const base = "/approver/office-claims";
   const [showExtraFilters, setShowExtraFilters] = useState(false);
   const change = (key, value) => setFilters((f) => ({ ...f, [key]: value, page: 1 }));
   const resetFilters = () => {
@@ -99,80 +85,12 @@ export default function OfficeClaimList({ mine = false }) {
   const hasActiveFilter =
     Boolean(filters.q?.trim?.()) ||
     filters.status !== "ALL" ||
-    (!mine &&
-      (filters.stage !== "ALL" ||
-        filters.channel !== "ALL" ||
-        filters.timeRange !== "ALL" ||
-        filters.sort !== "NEWEST"));
+    filters.stage !== "ALL" ||
+    filters.channel !== "ALL" ||
+    filters.timeRange !== "ALL" ||
+    filters.sort !== "NEWEST";
 
   const displayedContent = state.data?.content ?? [];
-
-  if (mine) {
-    return (
-      <div className="office-page office-personal">
-        <PersonalOfficeHeader active="claims" backPath={backPath} />
-        <div className="of-panel">
-          <div className="of-toolbar">
-            <SearchBox
-              value={filters.q}
-              onChange={(v) => change("q", v)}
-              placeholder="Tìm đồ vật trong yêu cầu của bạn…"
-            />
-            <Select
-              label="Trạng thái yêu cầu"
-              value={filters.status}
-              onChange={(v) => change("status", v)}
-              options={[
-                "ALL",
-                "PENDING",
-                "APPROVED",
-                "REJECTED",
-                "CANCELLED",
-                "COMPLETED",
-                "CLOSED",
-              ].map((v) => [v, v === "ALL" ? "Tất cả" : labels[v]])}
-            />
-          </div>
-          <LoadState state={state}>
-            {state.data && (
-              <>
-                {!displayedContent.length ? (
-                  <Empty
-                    text={
-                      hasActiveFilter || filters.page > 1
-                        ? "Không tìm thấy yêu cầu phù hợp"
-                        : "Bạn chưa gửi yêu cầu nhận đồ"
-                    }
-                    description={
-                      hasActiveFilter || filters.page > 1
-                        ? "Thử thay đổi từ khóa hoặc bỏ bộ lọc để xem lại danh sách."
-                        : "Khi tìm thấy đồ của mình trong bài đăng do văn phòng tiếp nhận, bạn có thể gửi yêu cầu nhận lại đồ."
-                    }
-                  >
-                    {hasActiveFilter || filters.page > 1 ? (
-                      <button type="button" className="of-button" onClick={resetFilters}>
-                        Xóa bộ lọc
-                      </button>
-                    ) : (
-                      <Link className="of-button of-primary" to="/tim-kiem">
-                        Tìm đồ thất lạc
-                      </Link>
-                    )}
-                  </Empty>
-                ) : (
-                  <PersonalClaimCards claims={displayedContent} />
-                )}
-                <Pager
-                  data={state.data}
-                  onChange={(page) => setFilters((f) => ({ ...f, page }))}
-                />
-              </>
-            )}
-          </LoadState>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="sw-page">

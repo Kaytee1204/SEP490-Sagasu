@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { CheckCircle2, CalendarClock, ShieldCheck, PackageCheck } from "lucide-react";
 import useDeadlineCountdown from "@/hooks/useDeadlineCountdown";
+import ImagePreviewGallery from "@/components/common/ImagePreviewGallery";
 import { claimActivityReason, date } from "../officeUtils";
 import LoadState from "./LoadState";
 import Notice from "./Notice";
@@ -148,7 +149,8 @@ export default function OfficeReturnPanel({ claim, state, mine, reportExpired, o
         </dl>
         {!!h.evidence.length && <>
           <h4>Ảnh giao đồ</h4>
-          <div className="of-gallery">{h.evidence.map((e) => <a href={e.url} target="_blank" rel="noreferrer" key={e.id}><img src={e.url} alt={e.name || "Ảnh giao đồ"} /></a>)}</div>
+          <ImagePreviewGallery className="of-gallery" title="Ảnh bàn giao"
+            images={h.evidence.map((image, index) => ({ ...image, name: image.name || `Ảnh bàn giao ${index + 1}` }))} />
         </>}
         {h.issueNote && <Notice error><strong>Nội dung phản ánh: </strong>{h.issueNote}</Notice>}
         {mine && canConfirm && <OfficeReceiptConfirmation key={`${h.id}:${h.version}`} claimId={claim.id} handover={h} onConfirmed={onChanged} />}

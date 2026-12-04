@@ -116,4 +116,14 @@ public class OfficeClaimProgress {
     public Progress of(long id) {
         return jdbc.query("select claim_id,stage,scheduled_at from ("+BASE+") x where claim_id=?",(rs,n)->new Progress(rs.getLong("claim_id"),rs.getString("stage"),rs.getObject("scheduled_at",OffsetDateTime.class)),id).stream().findFirst().orElseThrow(()->bad("Không tìm thấy yêu cầu."));
     }
+
+    public Map<Long, String> stages(List<Long> claimIds) {
+        if (claimIds.isEmpty()) return Map.of();
+        return new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc).query(
+            "select claim_id,stage from (" + BASE + ") x where claim_id in (:ids)", Map.of("ids", claimIds), rs -> {
+                var stages = new HashMap<Long, String>();
+                while (rs.next()) stages.put(rs.getLong("claim_id"), rs.getString("stage"));
+                return stages;
+            });
+    }
 }

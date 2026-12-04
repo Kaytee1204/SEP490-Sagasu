@@ -14,6 +14,19 @@ import java.util.Set;
 
 public interface ItemReceiptRepository extends JpaRepository<ItemReceipt, Long>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<ItemReceipt> {
     Optional<ItemReceipt> findByPostId(Long postId);
+    interface ReceiptThumbnail {
+        Long getReceiptId();
+        String getStorageKey();
+        String getImageUrl();
+    }
+
+    @Query(value = """
+        select distinct on (item_receipt_id) item_receipt_id as "receiptId",
+            storage_key as "storageKey", image_url as "imageUrl"
+        from item_receipt_image where item_receipt_id in (:ids)
+        order by item_receipt_id, is_sensitive, sort_order, item_receipt_image_id
+        """, nativeQuery = true)
+    List<ReceiptThumbnail> findStoredReceiptThumbnails(@Param("ids") List<Long> ids);
     boolean existsByStorageLocation_IdInAndStatusIn(java.util.Collection<Long> locations, java.util.Collection<String> statuses);
     long countByStorageLocation_IdAndStatus(Long storageLocationId, String status);
 

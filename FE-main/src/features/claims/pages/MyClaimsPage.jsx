@@ -1,9 +1,10 @@
 import '@/styles/Workspace.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useOutletContext, useSearchParams } from 'react-router-dom';
-import { ArrowUpRight, Building2, Filter, Inbox, Send, UsersRound, X } from 'lucide-react';
+import { ArrowUpRight, Building2, Filter, Inbox, Package, Send, UsersRound, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import Pagination from '@/components/common/Pagination';
+import { counterConfirmationPath } from '@/features/office/officeRoutes';
 import { getGroupedClaims } from '../api/claimApi';
 import {
   CLAIM_STATUS,
@@ -27,6 +28,19 @@ import './MyClaimsPage.css';
 
 const PAGE_SIZE = 8;
 const VALID_TIME_RANGES = new Set(TIME_RANGE_OPTIONS.map(o => o.value));
+const OFFICE_PROGRESS = {
+  NEEDS_INFO: 'Chờ bổ sung thông tin',
+  APPEAL_WAIT: 'Trong thời hạn gửi tranh chấp',
+  APPEAL_REVIEW: 'Đang xử lý tranh chấp',
+  APPEAL_REASSESS: 'Chờ xét duyệt lại',
+  SCHEDULE_REQUIRED: 'Chờ lập lịch xác minh',
+  COUNTER_VERIFICATION: 'Đã có lịch xác minh',
+  READY_TO_HANDOVER: 'Chờ bàn giao tại quầy',
+  AWAITING_RECEIPT: 'Chờ xác nhận tại quầy',
+  COUNTER_CONFIRMATION_EXPIRED: 'Hết hạn xác nhận tại quầy',
+  APPOINTMENT_REVIEW: 'Lịch hẹn đã qua',
+  DISPUTED: 'Đang xử lý sự cố',
+};
 
 export default function MyClaimsPage({ embedded = false }) {
   const { user, isApprover } = useAuth();
@@ -54,6 +68,16 @@ function summarizeClaimGroup(group, incoming) {
   };
 }
 
+function summarizeSentGroup(group) {
+  const direct = group.claims.filter(claim => claim.claimType !== 'OFFICE');
+  const office = group.claims.filter(claim => claim.claimType === 'OFFICE');
+  return [
+    ...(direct.length ? [summarizeClaimGroup({ ...group, claims: direct }, false)] : []),
+    ...office.map(claim => ({ ...group, claims: [claim], primaryClaim: claim, displayDate: claim.createdAt,
+      listStatus: claim.status === 'NEEDS_INFO' ? 'PENDING' : matchesClaimStatus(claim, 'HISTORY') ? 'HISTORY' : claim.status })),
+  ];
+}
+
 function ClaimList({ embedded = false, initialView = 'received' }) {
   const location = useLocation();
   const outletCtx = useOutletContext() || {};
@@ -72,7 +96,8 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
     if (urlPage && /^[1-9]\d*$/.test(urlPage)) return Number(urlPage);
     return 1;
   });
-  const status = claimListStatus(searchParams.get('claimStatus'));
+  const statusParam = searchParams.get('claimStatus');
+  const status = view === 'sent' && (!statusParam || statusParam === 'ALL') ? 'ALL' : claimListStatus(statusParam);
   const [timeRange, setTimeRange] = useState(() => {
     const urlRange = searchParams.get('timeRange');
     return urlRange && VALID_TIME_RANGES.has(urlRange) ? urlRange : 'ALL';
@@ -110,7 +135,7 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
     if (nextPage <= 1) updated.delete('claimPage');
     else updated.set('claimPage', String(nextPage));
 
-    if (nextStatus === 'PENDING') updated.delete('claimStatus');
+    if (nextStatus === (nextView === 'sent' ? 'ALL' : 'PENDING')) updated.delete('claimStatus');
     else updated.set('claimStatus', nextStatus);
 
     if (nextRange === 'ALL') {
@@ -137,7 +162,16 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
 
   useEffect(() => {
     let cancelled = false;
-    getGroupedClaims(1, 'ALL', !incoming, postId, 100)
+    async function loadGroups() {
+      const first = await getGroupedClaims(1, 'ALL', !incoming, postId, 100);
+      const content = [...first.content];
+      for (let next = 2; !incoming && !cancelled && next <= first.totalPages; next++) {
+        const result = await getGroupedClaims(next, 'ALL', true, postId, 100);
+        content.push(...result.content);
+      }
+      return { ...first, content };
+    }
+    loadGroups()
       .then(result => { if (!cancelled) setSnapshot({ key, result, error: '' }); })
       .catch(error => { if (!cancelled) setSnapshot({ key, result: null, error: error.message }); });
     return () => { cancelled = true; };
@@ -163,16 +197,17 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
 
     const timeScopedGroups = rawGroups
       .filter(group => group.claims.length > 0)
-      .map(group => summarizeClaimGroup(group, incoming))
+      .flatMap(group => incoming ? [summarizeClaimGroup(group, true)] : summarizeSentGroup(group))
       .filter(group => matchesTimeFilter(group.displayDate, timeRange, fromDate, toDate));
 
     const counts = Object.fromEntries(CLAIM_LIST_STATUSES.map(value => [
       value, timeScopedGroups.filter(group => group.listStatus === value).length,
     ]));
 
-    const matchingGroups = timeScopedGroups.filter(group => group.listStatus === status);
+    counts.ALL = timeScopedGroups.length;
+    const matchingGroups = timeScopedGroups.filter(group => status === 'ALL' || group.listStatus === status);
     matchingGroups.sort((a, b) => {
-      const descending = Date.parse(b.displayDate) - Date.parse(a.displayDate) || b.postId - a.postId;
+      const descending = Date.parse(b.displayDate) - Date.parse(a.displayDate) || b.primaryClaim.id - a.primaryClaim.id;
       return sortOrder === 'OLDEST' ? -descending : descending;
     });
 
@@ -207,12 +242,13 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
   const hasClaims = snapshot.result?.content?.length > 0;
 
   const statusLabels = {
+    ALL: 'Tất cả',
     PENDING: incoming ? 'Chờ xét duyệt' : 'Chờ phản hồi',
     APPROVED: 'Đang nhận đồ',
     HISTORY: 'Lịch sử',
   };
   const isReceiving = status === 'APPROVED';
-  const showSummary = incoming || status !== 'PENDING';
+  const showSummary = incoming || status === 'APPROVED' || status === 'HISTORY';
   const summaryLabel = isReceiving
     ? (incoming ? 'Người được chấp thuận' : 'Người giao đồ')
     : status === 'HISTORY' ? 'Hồ sơ đã kết thúc' : 'Yêu cầu đang chờ';
@@ -243,29 +279,21 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
                 key={value}
                 aria-pressed={view === value}
                 className={view === value ? 'active' : ''}
-                onClick={() => syncParams({ view: value, page: 1, status: 'PENDING' })}
+                onClick={() => syncParams({ view: value, page: 1, status: value === 'sent' ? 'ALL' : 'PENDING' })}
               >
                 <Icon size={18} aria-hidden="true" />
                 <span>{label}</span>
               </button>
             ))}
           </div>
-          <Link
-            className="claim-list-office-link"
-            to="/van-phong/claims"
-            state={{ officeClaimReturn: location.pathname + location.search }}
-          >
-            <Building2 size={17} aria-hidden="true" />
-            Nhận đồ tại văn phòng
-            <ArrowUpRight size={15} aria-hidden="true" />
-          </Link>
+          {!incoming && <Link className="claim-list-dropoff-link" to="/van-phong/chuyen-giao"><Package size={16} aria-hidden="true" />Gửi đồ đến văn phòng</Link>}
         </div>
 
         <div className="claim-list-filter-row">
           <div className="claim-list-status-group">
             <span className="claim-list-filter-label">Trạng thái</span>
             <div className="claim-list-status-filters" role="group" aria-label="Lọc trạng thái yêu cầu">
-              {CLAIM_LIST_STATUSES.map(value => (
+              {(incoming ? CLAIM_LIST_STATUSES : ['ALL', ...CLAIM_LIST_STATUSES]).map(value => (
                 <button
                   key={value}
                   type="button"
@@ -320,11 +348,14 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
               <div className="claim-modern-table-body" role="rowgroup">
                 {processed.items.map(group => {
                   const { listStatus, primaryClaim } = group;
+                  const office = !incoming && primaryClaim.claimType === 'OFFICE';
                   const archived = listStatus === 'HISTORY';
                   const statusCode = archived
                     ? (incoming ? 'CLOSED' : claimDisplayStatus(primaryClaim))
                     : listStatus;
                   let statusLabel = statusLabels[listStatus];
+                  if (office) statusLabel = OFFICE_PROGRESS[primaryClaim.officeStage]
+                    || (listStatus === 'PENDING' ? 'Chờ văn phòng xét duyệt' : statusLabel);
                   if (archived && incoming) statusLabel = 'Đã kết thúc';
                   if (archived && !incoming) {
                     statusLabel = CLAIM_STATUS[statusCode] || primaryClaim.status;
@@ -333,13 +364,15 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
                   }
                   const targetUrl = incoming
                     ? postClaimsPath(group.postId, listStatus)
-                    : claimDetailPath(group.postId, primaryClaim.id);
+                    : office
+                      ? (primaryClaim.officeStage === 'AWAITING_RECEIPT' ? counterConfirmationPath(primaryClaim.id) : `/van-phong/claims/${primaryClaim.id}`)
+                      : claimDetailPath(group.postId, primaryClaim.id);
                   const navState = incoming
                     ? { fromClaimsList: location.pathname + location.search }
                     : { claimListReturn: location.pathname + location.search };
                   return (
                     <Link
-                      key={`${group.postId}:${status}`}
+                      key={`${group.postId}:${primaryClaim.id}`}
                       className="claim-modern-row"
                       to={targetUrl}
                       state={navState}
@@ -348,14 +381,15 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
                         <ClaimPostThumbnail url={group.postThumbnailUrl} title={group.postTitle} />
                         <div className="claim-modern-item-info">
                           <strong title={group.postTitle}>{group.postTitle}</strong>
-                          {!incoming && !isReceiving && <span>Người nhặt: {primaryClaim.finderName || 'Thành viên'}</span>}
+                          {office ? <span className="claim-office-tag"><Building2 size={13} aria-hidden="true" />Văn phòng</span>
+                            : !incoming && !isReceiving && <span>Người nhặt: {primaryClaim.finderName || 'Thành viên'}</span>}
                         </div>
                       </div>
 
                       {showSummary && (
                         <div className="claim-modern-count-cell col-center" data-label={summaryLabel}>
                           {isReceiving
-                            ? (incoming ? primaryClaim.claimantName : primaryClaim.finderName) || 'Thành viên'
+                            ? office ? 'Văn phòng' : (incoming ? primaryClaim.claimantName : primaryClaim.finderName) || 'Thành viên'
                             : `${group.claims.filter(claim => matchesClaimStatus(claim, listStatus)).length} yêu cầu`}
                         </div>
                       )}
@@ -373,7 +407,9 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
 
                       <div className="claim-modern-action-cell col-center">
                         <span className="claim-modern-action-pill">
-                          {incoming ? 'Xem yêu cầu' : 'Xem hồ sơ'}
+                          {primaryClaim.officeStage === 'AWAITING_RECEIPT' ? 'Xác nhận tại quầy'
+                            : primaryClaim.officeStage === 'COUNTER_VERIFICATION' ? 'Xem lịch xác minh'
+                              : incoming ? 'Xem yêu cầu' : 'Xem hồ sơ'}
                         </span>
                       </div>
                     </Link>
@@ -414,7 +450,7 @@ function ClaimList({ embedded = false, initialView = 'received' }) {
                   className="btn btn-ghost"
                   onClick={() => syncParams({ page: 1, timeRange: 'ALL', fromDate: '', toDate: '', sortOrder: 'NEWEST' })}
                 >
-                  Đặt lại thời gian và sắp xếp
+                  Xóa bộ lọc
                 </button>
               )}
             </div>
