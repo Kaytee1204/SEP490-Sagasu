@@ -150,6 +150,13 @@ public interface PostRepository extends JpaRepository<Post, Long>, org.springfra
     long countOpenVisibleByType(@Param("postType") String postType);
 
     @Query("""
+            select distinct p.id from Post p join p.images img
+            where p.moderationStatus='VISIBLE' and p.deletedAt is null and p.status='OPEN'
+              and img.originalStorageKey is not null and img.originalStorageKey <> ''
+            """)
+    List<Long> findOpenVisibleIdsWithRedactedImages();
+
+    @Query("""
             select distinct p from Post p join fetch p.category join fetch p.createdBy left join fetch p.images
             where p.moderationStatus='VISIBLE' and p.deletedAt is null and p.status='OPEN'
               and p.postType=:oppositeType and p.id <> :excludeId

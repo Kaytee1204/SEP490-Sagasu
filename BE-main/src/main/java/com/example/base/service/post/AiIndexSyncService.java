@@ -231,9 +231,15 @@ public class AiIndexSyncService {
                 log.info("Pruned {} closed/hidden posts from AI Vector Index.", staleIds.size());
             }
 
-            // 2. Lọc ra các ID còn thiếu của FOUND và LOST
-            List<Long> missingFound = dbFoundIds.stream().filter(id -> !indexedIds.contains(id)).toList();
-            List<Long> missingLost = dbLostIds.stream().filter(id -> !indexedIds.contains(id)).toList();
+            // 2. Lọc ra các ID còn thiếu của FOUND và LOST, đồng thời làm mới các bài có ảnh che (originalStorageKey)
+            //    để đảm bảo chỉ mục AI luôn dùng vector từ ảnh gốc chưa che
+            Set<Long> redactedPostIds = new HashSet<>(postRepository.findOpenVisibleIdsWithRedactedImages());
+            List<Long> missingFound = dbFoundIds.stream()
+                    .filter(id -> !indexedIds.contains(id) || redactedPostIds.contains(id))
+                    .toList();
+            List<Long> missingLost = dbLostIds.stream()
+                    .filter(id -> !indexedIds.contains(id) || redactedPostIds.contains(id))
+                    .toList();
 
             if (missingFound.isEmpty() && missingLost.isEmpty()) {
                 indexedFoundCount.set(dbFoundIds.size());
@@ -274,8 +280,10 @@ public class AiIndexSyncService {
                     bulkRest.postForObject(bulkEndpoint, new HttpEntity<>(Map.of("items", payloadItems), headers), Map.class);
                     syncedCount += payloadItems.size();
                     for (Post p : batchPosts) {
-                        if ("FOUND".equalsIgnoreCase(p.getPostType())) indexedFoundCount.incrementAndGet();
-                        else if ("LOST".equalsIgnoreCase(p.getPostType())) indexedLostCount.incrementAndGet();
+                        if (!indexedIds.contains(p.getId())) {
+                            if ("FOUND".equalsIgnoreCase(p.getPostType())) indexedFoundCount.incrementAndGet();
+                            else if ("LOST".equalsIgnoreCase(p.getPostType())) indexedLostCount.incrementAndGet();
+                        }
                     }
                 } catch (Exception batchEx) {
                     log.warn("Skipped AI bulk batch [{}-{}] due to error: {}", start, end, batchEx.getMessage());
@@ -296,15 +304,15 @@ public class AiIndexSyncService {
 
     public Map<String, Object> toItemMap(Post post) {
         Map<String, Object> map = new HashMap<>();
-        List<String> allImageUrls = extractAllImageUrls(post);
+        List<String> aiImageUrls = extractAiMatchingImageUrls(post);
         map.put("id", post.getId());
         map.put("title", post.getTitle());
         map.put("description", post.getDescription());
         map.put("categoryName", post.getCategory() != null ? post.getCategory().getName() : "");
         map.put("locationText", post.getLocationText());
         map.put("eventAt", post.getEventAt() != null ? post.getEventAt().toString() : "");
-        map.put("imageUrl", allImageUrls.isEmpty() ? null : allImageUrls.get(0));
-        map.put("imageUrls", allImageUrls);
+        map.put("imageUrl", aiImageUrls.isEmpty() ? null : aiImageUrls.get(0));
+        map.put("imageUrls", aiImageUrls);
         map.put("authorId", extractAuthorId(post));
         map.put("accountId", post.getAccount() != null ? post.getAccount().getId() : null);
         map.put("authorName", post.getCreatedBy() != null ? post.getCreatedBy().getFullName() : "");
@@ -324,12 +332,22 @@ public class AiIndexSyncService {
         return null;
     }
 
-    public List<String> extractAllImageUrls(Post post) {
+    /**
+     * Ưu tiên dùng ảnh gốc chưa che (`originalStorageKey`) cho việc trích xuất vector AI nội bộ;
+     * nếu bài không có ảnh che thì dùng ảnh công khai (`storageKey`).
+     */
+    public List<String> extractAiMatchingImageUrls(Post post) {
         List<String> urls = new ArrayList<>();
         if (post.getImages() != null && imageStorage != null) {
             for (PostImage img : post.getImages()) {
                 if (img != null) {
-                    String resolved = imageStorage.readUrl(img.getStorageKey(), img.getImageUrl());
+                    String resolved = null;
+                    if (img.getOriginalStorageKey() != null && !img.getOriginalStorageKey().isBlank()) {
+                        resolved = imageStorage.readUrl(img.getOriginalStorageKey(), null);
+                    }
+                    if (resolved == null || resolved.isBlank()) {
+                        resolved = imageStorage.readUrl(img.getStorageKey(), img.getImageUrl());
+                    }
                     if (resolved != null && !resolved.isBlank() && !urls.contains(resolved)) {
                         urls.add(resolved);
                     }

@@ -238,7 +238,6 @@ public class SmartMatchService {
     private List<SmartMatchItemDto> parseAiMatchesResponse(Post source, Map<String, Object> response) {
         if (response != null && response.get("matches") instanceof List<?> list) {
             String oppositeType = "LOST".equalsIgnoreCase(source.getPostType()) ? "FOUND" : "LOST";
-            Set<Long> sourceOwnerIds = extractOwnerIds(source);
             List<Long> matchedIds = new ArrayList<>();
             for (Object obj : list) {
                 if (obj instanceof Map<?, ?> item) {
@@ -294,70 +293,41 @@ public class SmartMatchService {
                     if (postId != null && Objects.equals(postId, source.getId())) {
                         continue;
                     }
-                    if (postId != null && !livePostsById.isEmpty() && live == null) {
+                    if (live == null || !"OPEN".equalsIgnoreCase(live.getStatus())) {
                         // Bài trong SQLite cũ không còn OPEN/VISIBLE trong PostgreSQL -> dọn khỏi AI index
-                        if (aiIndexSyncService != null) {
+                        // Tuyệt đối không fallback sang URL ảnh trong payload từ AI để đảm bảo không bao giờ lộ ảnh gốc chưa che
+                        if (postId != null && aiIndexSyncService != null) {
                             aiIndexSyncService.deletePostAsync(postId);
                         }
                         continue;
                     }
 
-                    if (live != null) {
-                        // Chặn tuyệt đối bài đăng của chính chủ bài (cùng createdBy hoặc account) hoặc cùng loại bài
-                        if (isSameAuthor(source, live) || !oppositeType.equalsIgnoreCase(live.getPostType())) {
-                            continue;
-                        }
-                        List<String> liveImages = extractAllImageUrls(live);
-                        SmartMatchItemDto dto = new SmartMatchItemDto(
-                                live.getId(),
-                                live.getTitle(),
-                                live.getPostType(),
-                                live.getCategory() != null ? live.getCategory().getName() : (String) m.get("categoryName"),
-                                live.getLocationText(),
-                                live.getEventAt() != null ? live.getEventAt().toString() : (String) m.get("eventAt"),
-                                liveImages.isEmpty() ? null : liveImages.get(0),
-                                live.getCreatedBy() != null ? live.getCreatedBy().getFullName() : (String) m.get("authorName"),
-                                live.getStatus(),
-                                scoreNum != null ? scoreNum.doubleValue() : 50.0,
-                                breakdown,
-                                reason
-                        );
-                        dto.setDescription(live.getDescription());
-                        dto.setImageUrls(liveImages);
-                        dto.setSourceDetectedItem(srcDetected);
-                        dto.setCandDetectedItem(candDetected);
-                        dtoList.add(dto);
-                    } else {
-                        Long rawAuthorId = parseLongOrNull(m.get("authorId"));
-                        Long rawAccountId = parseLongOrNull(m.get("accountId"));
-                        if ((rawAuthorId != null && sourceOwnerIds.contains(rawAuthorId))
-                                || (rawAccountId != null && sourceOwnerIds.contains(rawAccountId))) {
-                            continue;
-                        }
-                        SmartMatchItemDto dto = new SmartMatchItemDto(
-                                postId != null ? postId : 0L,
-                                (String) m.get("title"),
-                                (String) m.get("postType"),
-                                (String) m.get("categoryName"),
-                                (String) m.get("locationText"),
-                                (String) m.get("eventAt"),
-                                (String) m.get("imageUrl"),
-                                (String) m.get("authorName"),
-                                (String) m.get("status"),
-                                scoreNum != null ? scoreNum.doubleValue() : 50.0,
-                                breakdown,
-                                reason
-                        );
-                        dto.setDescription((String) m.get("description"));
-                        if (m.get("imageUrls") instanceof List<?> rawImgs) {
-                            dto.setImageUrls(rawImgs.stream().filter(String.class::isInstance).map(String.class::cast).toList());
-                        } else if (dto.getImageUrl() != null) {
-                            dto.setImageUrls(List.of(dto.getImageUrl()));
-                        }
-                        dto.setSourceDetectedItem(srcDetected);
-                        dto.setCandDetectedItem(candDetected);
-                        dtoList.add(dto);
+                    // Chặn tuyệt đối bài đăng của chính chủ bài (cùng createdBy hoặc account) hoặc cùng loại bài
+                    if (isSameAuthor(source, live) || !oppositeType.equalsIgnoreCase(live.getPostType())) {
+                        continue;
                     }
+
+                    // Luôn chỉ trả về URL ảnh công khai đã che (storageKey), không bao giờ trả originalStorageKey
+                    List<String> livePublicImages = extractPublicImageUrls(live);
+                    SmartMatchItemDto dto = new SmartMatchItemDto(
+                            live.getId(),
+                            live.getTitle(),
+                            live.getPostType(),
+                            live.getCategory() != null ? live.getCategory().getName() : (String) m.get("categoryName"),
+                            live.getLocationText(),
+                            live.getEventAt() != null ? live.getEventAt().toString() : (String) m.get("eventAt"),
+                            livePublicImages.isEmpty() ? null : livePublicImages.get(0),
+                            live.getCreatedBy() != null ? live.getCreatedBy().getFullName() : (String) m.get("authorName"),
+                            live.getStatus(),
+                            scoreNum != null ? scoreNum.doubleValue() : 50.0,
+                            breakdown,
+                            reason
+                    );
+                    dto.setDescription(live.getDescription());
+                    dto.setImageUrls(livePublicImages);
+                    dto.setSourceDetectedItem(srcDetected);
+                    dto.setCandDetectedItem(candDetected);
+                    dtoList.add(dto);
                 }
             }
             return dtoList.size() > 10 ? dtoList.subList(0, 10) : dtoList;
@@ -398,7 +368,7 @@ public class SmartMatchService {
         String srcCat = source.getCategory() != null ? source.getCategory().getName() : "";
         String srcLoc = source.getLocationText() != null ? source.getLocationText().toLowerCase() : "";
         OffsetDateTime srcTime = source.getEventAt();
-        String srcImg = extractFirstImageUrl(source);
+        String srcImg = extractFirstPublicImageUrl(source);
 
         for (Post cand : candidates) {
             if (Objects.equals(source.getId(), cand.getId()) || isSameAuthor(source, cand)) {
@@ -409,7 +379,7 @@ public class SmartMatchService {
             String candCat = cand.getCategory() != null ? cand.getCategory().getName() : "";
             String candLoc = cand.getLocationText() != null ? cand.getLocationText().toLowerCase() : "";
             OffsetDateTime candTime = cand.getEventAt();
-            String candImg = extractFirstImageUrl(cand);
+            String candImg = extractFirstPublicImageUrl(cand);
 
             // 1. Text Similarity (Jaccard token overlap - không thiên vị category)
             Set<String> intersection = new HashSet<>(srcTokens);
@@ -478,7 +448,7 @@ public class SmartMatchService {
                     "spatioTemporal", Math.round(stSim * 1000.0) / 10.0
             );
 
-            List<String> candImages = extractAllImageUrls(cand);
+            List<String> candImages = extractPublicImageUrls(cand);
             SmartMatchItemDto fallbackDto = new SmartMatchItemDto(
                     cand.getId(),
                     cand.getTitle(),
@@ -506,15 +476,16 @@ public class SmartMatchService {
 
     private Map<String, Object> toItemMap(Post post) {
         Map<String, Object> map = new HashMap<>();
-        List<String> allImageUrls = extractAllImageUrls(post);
+        // Gửi ngầm ảnh gốc (nếu có) sang AI-service nội bộ để so sánh chính xác 100%, không bị nhiễu vùng che mờ
+        List<String> aiImageUrls = extractAiMatchingImageUrls(post);
         map.put("id", post.getId());
         map.put("title", post.getTitle());
         map.put("description", post.getDescription());
         map.put("categoryName", post.getCategory() != null ? post.getCategory().getName() : "");
         map.put("locationText", post.getLocationText());
         map.put("eventAt", post.getEventAt() != null ? post.getEventAt().toString() : "");
-        map.put("imageUrl", allImageUrls.isEmpty() ? null : allImageUrls.get(0));
-        map.put("imageUrls", allImageUrls);
+        map.put("imageUrl", aiImageUrls.isEmpty() ? null : aiImageUrls.get(0));
+        map.put("imageUrls", aiImageUrls);
         map.put("authorId", extractAuthorId(post));
         map.put("accountId", post.getAccount() != null ? post.getAccount().getId() : null);
         map.put("authorName", post.getCreatedBy() != null ? post.getCreatedBy().getFullName() : "");
@@ -546,17 +517,6 @@ public class SmartMatchService {
         return ids;
     }
 
-    private static Long parseLongOrNull(Object val) {
-        if (val instanceof Number n) return n.longValue();
-        if (val != null) {
-            try {
-                return Long.parseLong(String.valueOf(val).trim());
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        return null;
-    }
-
     private boolean isSameAuthor(Post a, Post b) {
         Set<Long> ownersA = extractOwnerIds(a);
         Set<Long> ownersB = extractOwnerIds(b);
@@ -566,7 +526,36 @@ public class SmartMatchService {
         return false;
     }
 
-    private List<String> extractAllImageUrls(Post post) {
+    /**
+     * Trích xuất URL ảnh nội bộ gửi sang AI-service để trích xuất vector:
+     * Ưu tiên dùng ảnh gốc chưa che (`originalStorageKey`) nếu có, fallback sang ảnh thường (`storageKey`).
+     * TUYỆT ĐỐI KHÔNG dùng hàm này để trả dữ liệu ra API cho Frontend.
+     */
+    private List<String> extractAiMatchingImageUrls(Post post) {
+        List<String> urls = new ArrayList<>();
+        if (post.getImages() != null && imageStorage != null) {
+            for (PostImage img : post.getImages()) {
+                if (img != null) {
+                    String resolved = null;
+                    if (img.getOriginalStorageKey() != null && !img.getOriginalStorageKey().isBlank()) {
+                        resolved = imageStorage.readUrl(img.getOriginalStorageKey(), null);
+                    }
+                    if (resolved == null || resolved.isBlank()) {
+                        resolved = imageStorage.readUrl(img.getStorageKey(), img.getImageUrl());
+                    }
+                    if (resolved != null && !resolved.isBlank() && !urls.contains(resolved)) {
+                        urls.add(resolved);
+                    }
+                }
+            }
+        }
+        return urls;
+    }
+
+    /**
+     * Trích xuất URL ảnh công khai (đã che mờ nếu có) để trả về cho Frontend hiển thị trên danh sách gợi ý.
+     */
+    private List<String> extractPublicImageUrls(Post post) {
         List<String> urls = new ArrayList<>();
         if (post.getImages() != null && imageStorage != null) {
             for (PostImage img : post.getImages()) {
@@ -581,8 +570,8 @@ public class SmartMatchService {
         return urls;
     }
 
-    private String extractFirstImageUrl(Post post) {
-        List<String> urls = extractAllImageUrls(post);
+    private String extractFirstPublicImageUrl(Post post) {
+        List<String> urls = extractPublicImageUrls(post);
         return urls.isEmpty() ? null : urls.get(0);
     }
 

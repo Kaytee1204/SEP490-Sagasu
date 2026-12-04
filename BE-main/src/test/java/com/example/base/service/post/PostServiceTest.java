@@ -237,6 +237,84 @@ class PostServiceTest {
                 "Bài FOUND tương tự của người dùng khác vẫn được gợi ý bình thường");
     }
 
+    @Test
+    void smartMatchService_sendsOriginalImagesToAiWhileReturningOnlyRedactedPublicUrlsToCaller() throws Exception {
+        var storage = mock(com.example.base.storage.ImageStorage.class);
+        when(storage.readUrl("posts/originals/5/raw-lost.jpg", null)).thenReturn("https://cdn.test/posts/originals/5/raw-lost.jpg");
+        when(storage.readUrl("posts/9/redacted-found.jpg", null)).thenReturn("https://cdn.test/posts/9/redacted-found.jpg");
+        when(storage.readUrl("posts/originals/9/raw-found.jpg", null)).thenReturn("https://cdn.test/posts/originals/9/raw-found.jpg");
+
+        java.util.concurrent.atomic.AtomicReference<String> capturedAiPayload = new java.util.concurrent.atomic.AtomicReference<>("");
+        com.sun.net.httpserver.HttpServer aiStub = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        aiStub.createContext("/api/match", exchange -> {
+            capturedAiPayload.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            String aiJson = """
+                    {
+                      "matches": [
+                        {
+                          "id": 202,
+                          "matchScore": 94.2,
+                          "imageUrl": "https://cdn.test/posts/originals/9/raw-found.jpg",
+                          "imageUrls": ["https://cdn.test/posts/originals/9/raw-found.jpg"]
+                        },
+                        {
+                          "id": 999,
+                          "matchScore": 88.0,
+                          "imageUrl": "https://cdn.test/posts/originals/999/stale-secret.jpg"
+                        }
+                      ]
+                    }
+                    """;
+            byte[] resp = aiJson.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        aiStub.start();
+        try {
+            SmartMatchService smartMatch = new SmartMatchService(posts, storage, null);
+            ReflectionTestUtils.setField(smartMatch, "aiServiceUrl", "http://127.0.0.1:" + aiStub.getAddress().getPort());
+
+            Account lostUser = account(5L);
+            Account finderUser = account(9L);
+            Category cardCat = category(2L, "Giấy tờ / Thẻ");
+
+            Post lostSource = Post.lost(lostUser, cardCat, "Mất thẻ sinh viên FPT",
+                    "Thẻ SV có che mã số", "Tòa Alpha", OffsetDateTime.now().minusHours(5));
+            ReflectionTestUtils.setField(lostSource, "id", 201L);
+            lostSource.addImage(new com.example.base.entity.PostImage(
+                    "posts/5/redacted-lost.jpg", "posts/originals/5/raw-lost.jpg", 0, "image/jpeg", 1024L, 800, 600, "h1"));
+
+            Post foundCand = Post.found(finderUser, cardCat, "Nhặt được thẻ sinh viên",
+                    "Thẻ SV nhặt ở sảnh Alpha", "Tòa Alpha", OffsetDateTime.now().minusHours(3), "P2P", null);
+            ReflectionTestUtils.setField(foundCand, "id", 202L);
+            foundCand.addImage(new com.example.base.entity.PostImage(
+                    "posts/9/redacted-found.jpg", "posts/originals/9/raw-found.jpg", 0, "image/jpeg", 1024L, 800, 600, "h2"));
+
+            when(posts.findVisibleDetail(201L)).thenReturn(Optional.of(lostSource));
+            when(posts.findAllCandidateIdsForCrossMatching(eq("FOUND"), eq(201L), eq(5L), any()))
+                    .thenReturn(List.of(202L));
+            when(posts.findVisibleByIds(List.of(202L))).thenReturn(List.of(foundCand));
+            when(posts.findVisibleByIds(List.of(202L, 999L))).thenReturn(List.of(foundCand));
+
+            var matches = smartMatch.findSmartMatches(201L, 5L, AccountRole.USER);
+
+            // 1. Nội bộ Backend -> AI-service phải nhận được cả 2 ảnh gốc để so sánh chính xác 100%
+            assertTrue(capturedAiPayload.get().contains("https://cdn.test/posts/originals/5/raw-lost.jpg"));
+            assertTrue(capturedAiPayload.get().contains("https://cdn.test/posts/originals/9/raw-found.jpg"));
+
+            // 2. Đầu ra trả về cho người dùng chỉ có bài đang OPEN (202L), bài cũ 999L bị loại bỏ,
+            //    và URL ảnh tuyệt đối chỉ là ảnh đã che (redacted), KHÔNG có URL originals
+            assertEquals(1, matches.size());
+            assertEquals(202L, matches.getFirst().getId());
+            assertEquals("https://cdn.test/posts/9/redacted-found.jpg", matches.getFirst().getImageUrl());
+            assertEquals(List.of("https://cdn.test/posts/9/redacted-found.jpg"), matches.getFirst().getImageUrls());
+        } finally {
+            aiStub.stop(0);
+        }
+    }
+
     private static Account account(Long id) {
         Account a = new Account();
         a.setId(id);
