@@ -1,11 +1,21 @@
 export const IMAGE_ACCEPT = '.jpg,.jpeg,.jfif,.png,.webp,.heic,.heif,image/jpeg,image/png,image/webp,image/heic,image/heif';
 export const IMAGE_FORMATS = 'JPG/JPEG/JFIF, PNG, WebP, HEIC/HEIF';
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
-export const IMAGE_COMPRESS_TARGET_BYTES = 2 * 1024 * 1024;
+export const IMAGE_COMPRESS_TARGET_BYTES = 900 * 1024;
 export const POST_MAX_TOTAL_BYTES = 25 * 1024 * 1024;
 export const REQUEST_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+const SKIP_JPEG_COMPRESS_BYTES = 450 * 1024;
+const SKIP_PNG_COMPRESS_BYTES = 300 * 1024;
+const MAX_OPTIMAL_DIMENSION = 2048;
 const MAX_PIXELS = 20_000_000;
 const preparedImages = new WeakMap();
+
+export function markImagePrepared(file) {
+  if (file instanceof Blob) {
+    preparedImages.set(file, Promise.resolve(file));
+  }
+  return file;
+}
 
 export function formatFileSizeMb(bytes) {
   if (!bytes || bytes <= 0) return '0 MB';
@@ -40,10 +50,14 @@ async function bitmapFor(file, format) {
     const { heicTo } = await import('heic-to/csp');
     return heicTo({ blob: file, type: 'bitmap' });
   }
-  return createImageBitmap(file);
+  try {
+    return await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    return createImageBitmap(file);
+  }
 }
 
-function hasTransparency(context, width, height) {
+export function hasTransparency(context, width, height) {
   const { data } = context.getImageData(0, 0, width, height);
   for (let offset = 3; offset < data.length; offset += 4) if (data[offset] !== 255) return true;
   return false;
@@ -53,25 +67,39 @@ const encode = (canvas, mime, quality) => new Promise((resolve, reject) => {
   canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Không tạo được ảnh. Vui lòng chọn lại.')), mime, quality);
 });
 
-async function convertImage(file, format, maxBytes) {
+async function convertImage(file, format, targetBytes, hardMaxBytes = IMAGE_MAX_BYTES) {
   let bitmap;
   const canvas = document.createElement('canvas');
   try {
     bitmap = await bitmapFor(file, format);
     if (!bitmap.width || !bitmap.height) throw new Error('Ảnh không có kích thước hợp lệ.');
-    let scale = Math.min(1, Math.sqrt(MAX_PIXELS / (bitmap.width * bitmap.height)), 8192 / Math.max(bitmap.width, bitmap.height));
+    // Giữ nguyên 100% tỷ lệ khung hình gốc (không cắt xén, không méo hình), giới hạn cạnh dài ở 2048px (2K sắc nét)
+    let scale = Math.min(
+      1,
+      Math.sqrt(MAX_PIXELS / (bitmap.width * bitmap.height)),
+      MAX_OPTIMAL_DIMENSION / Math.max(bitmap.width, bitmap.height),
+    );
     let mime;
-    for (let attempt = 0; attempt < 7; attempt++) {
-      canvas.width = Math.max(1, Math.floor(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.floor(bitmap.height * scale));
+    for (let attempt = 0; attempt < 6; attempt++) {
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
       const context = canvas.getContext('2d', { willReadFrequently: true });
       if (!context) throw new Error('Trình duyệt không xử lý được ảnh.');
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       mime ||= hasTransparency(context, canvas.width, canvas.height) ? 'image/png' : 'image/jpeg';
-      let blob = await encode(canvas, mime, .9);
-      if (blob.size > maxBytes && mime === 'image/jpeg') blob = await encode(canvas, mime, .78);
-      if (blob.size <= maxBytes) return imageFile(blob, file, mime === 'image/png' ? 'png' : 'jpg');
-      scale *= .75;
+      let blob = await encode(canvas, mime, 0.86);
+      if (blob.size > targetBytes && mime === 'image/jpeg') {
+        blob = await encode(canvas, mime, 0.8);
+      }
+      // Với ảnh PNG có nền trong suốt thực sự, giữ nguyên độ nét miễn không vượt hardMaxBytes (5 MB)
+      const effectiveLimit = mime === 'image/png' && attempt === 0 ? Math.min(hardMaxBytes, 2 * 1024 * 1024) : targetBytes;
+      if (blob.size <= effectiveLimit || (attempt >= 2 && blob.size <= hardMaxBytes)) {
+        return imageFile(blob, file, mime === 'image/png' ? 'png' : 'jpg');
+      }
+      scale *= 0.85;
     }
     throw new Error('Ảnh vẫn vượt giới hạn sau khi xử lý. Vui lòng chọn ảnh nhỏ hơn.');
   } catch (problem) {
@@ -95,17 +123,22 @@ export async function prepareImageFiles(files, { maxBytes = IMAGE_MAX_BYTES, all
       pending = (async () => {
         const format = await imageFormat(file);
         if (format === 'jpeg' || format === 'png') {
-          if (file.size > IMAGE_COMPRESS_TARGET_BYTES && typeof createImageBitmap === 'function') {
-            try {
-              return await convertImage(file, format, Math.min(maxBytes, IMAGE_COMPRESS_TARGET_BYTES));
-            } catch {
-              // Fallback giữ nguyên tệp hợp lệ nếu môi trường trình duyệt không nén lại được
-            }
-          }
           const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png';
-          return imageFile(new Blob([file], { type: mime }), file, format === 'jpeg' ? 'jpg' : 'png');
+          const ext = format === 'jpeg' ? 'jpg' : 'png';
+          const originalWrapped = imageFile(new Blob([file], { type: mime }), file, ext);
+          const skipThreshold = format === 'jpeg' ? SKIP_JPEG_COMPRESS_BYTES : SKIP_PNG_COMPRESS_BYTES;
+          if (file.size <= skipThreshold || typeof createImageBitmap !== 'function') {
+            return originalWrapped;
+          }
+          try {
+            const compressed = await convertImage(file, format, Math.min(maxBytes, IMAGE_COMPRESS_TARGET_BYTES), maxBytes);
+            // Chỉ dùng bản nén nếu thực sự nhỏ hơn bản gốc (không bao giờ làm tăng dung lượng hay nén thừa)
+            return compressed.size < originalWrapped.size ? compressed : originalWrapped;
+          } catch {
+            return originalWrapped;
+          }
         }
-        return convertImage(file, format, Math.min(maxBytes, IMAGE_COMPRESS_TARGET_BYTES));
+        return convertImage(file, format, Math.min(maxBytes, IMAGE_COMPRESS_TARGET_BYTES), maxBytes);
       })();
       preparedImages.set(file, pending);
     }

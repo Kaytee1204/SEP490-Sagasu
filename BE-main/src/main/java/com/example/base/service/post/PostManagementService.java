@@ -273,8 +273,13 @@ public class PostManagementService {
     private List<String> findRemovedImageKeys(Post post, List<Long> keptIds) {
         List<String> result = new ArrayList<>();
         for (PostImage image : post.getImages()) {
-            if (!keptIds.contains(image.getId()) && image.getStorageKey() != null) {
-                result.add(image.getStorageKey());
+            if (!keptIds.contains(image.getId())) {
+                if (image.getStorageKey() != null) {
+                    result.add(image.getStorageKey());
+                }
+                if (image.getOriginalStorageKey() != null && !image.getOriginalStorageKey().isBlank()) {
+                    result.add(image.getOriginalStorageKey());
+                }
             }
         }
         return result;

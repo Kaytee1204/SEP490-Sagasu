@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { detectSensitiveRegions } from '@/features/items/api/postApi';
+import { hasTransparency, markImagePrepared } from '@/utils/imageUploads';
 
 const MASK_STYLES = [
   { id: 'mosaic', label: 'Ô vuông (Mosaic)' },
@@ -371,33 +372,38 @@ export default function ImageRedactModal({
       const out = document.createElement('canvas');
       out.width = outW;
       out.height = outH;
-      const ctx = out.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, outW, outH);
+      const ctx = out.getContext('2d', { willReadFrequently: true });
+      ctx.clearRect(0, 0, outW, outH);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, outW, outH);
       for (const op of ops) {
         applyOperationToContext(ctx, img, op, outW, outH);
       }
 
-      const outType = 'image/jpeg';
-      const encodeJpeg = (quality) =>
+      const keepPng = hasTransparency(ctx, outW, outH);
+      const outType = keepPng ? 'image/png' : 'image/jpeg';
+      const outExt = keepPng ? 'png' : 'jpg';
+      const encodeCanvas = (mime, quality) =>
         new Promise((resolve, reject) => {
           out.toBlob(
             (b) => (b ? resolve(b) : reject(new Error('Không thể xuất ảnh đã che.'))),
-            outType,
+            mime,
             quality,
           );
         });
 
-      let blob = await encodeJpeg(0.86);
-      if (blob.size > 2 * 1024 * 1024) {
-        blob = await encodeJpeg(0.74);
+      let blob = await encodeCanvas(outType, keepPng ? undefined : 0.86);
+      if (!keepPng && blob.size > 900 * 1024) {
+        blob = await encodeCanvas(outType, 0.8);
       }
       const baseName = (file.name || 'redacted').replace(/\.[^.]+$/, '') || 'redacted';
-      const redactedFile = new File([blob], `${baseName}.jpg`, {
-        type: outType,
-        lastModified: Date.now(),
-      });
+      const redactedFile = markImagePrepared(
+        new File([blob], `${baseName}.${outExt}`, {
+          type: outType,
+          lastModified: Date.now(),
+        }),
+      );
       onSave({ redactedFile, operations: ops, isRedacted: true });
     } catch (err) {
       setErrorMsg(err?.message || 'Không lưu được ảnh đã che.');
