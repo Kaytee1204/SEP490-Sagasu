@@ -80,16 +80,18 @@ public class SmartMatchService {
         // - Nếu đang đồng bộ nền còn thiếu -> kích hoạt đồng bộ nền `triggerWarmupAsync()` ĐỒNG THỜI
         //   gọi nhanh `POST /api/match` trên 60 bài ngược loại mới nhất từ DB để trả ngay Top 10 chuẩn xác!
         String oppositeType = "LOST".equalsIgnoreCase(source.getPostType()) ? "FOUND" : "LOST";
+        Long excludeAuthorId = extractAuthorId(source);
 
-        // Lấy sẵn 60 bài ngược loại mới nhất từ PostgreSQL (kèm presigned URL ảnh mới nhất)
+        // Lấy sẵn 60 bài ngược loại mới nhất từ PostgreSQL (khác người đăng, kèm presigned URL ảnh mới nhất)
         // để đẩy kèm vào AI-service nhằm đảm bảo mọi bài vừa tạo xong đều có mặt 100% trong chỉ mục.
         List<Long> quickIds = postRepository.findAllCandidateIdsForCrossMatching(
-                oppositeType, postId, null, PageRequest.of(0, 60)
+                oppositeType, postId, excludeAuthorId, PageRequest.of(0, 60)
         );
         List<Post> quickCandidates = quickIds.isEmpty()
                 ? Collections.emptyList()
                 : postRepository.findVisibleByIds(quickIds).stream()
                         .filter(c -> !Objects.equals(c.getId(), source.getId()))
+                        .filter(c -> !isSameAuthor(source, c))
                         .filter(c -> oppositeType.equalsIgnoreCase(c.getPostType()))
                         .toList();
 
@@ -119,7 +121,7 @@ public class SmartMatchService {
         List<Long> candidateIds = postRepository.findAllCandidateIdsForCrossMatching(
                 oppositeType,
                 postId,
-                null,
+                excludeAuthorId,
                 PageRequest.of(0, 200)
         );
 
@@ -134,6 +136,7 @@ public class SmartMatchService {
 
         candidates = new ArrayList<>(candidates.stream()
                 .filter(c -> !Objects.equals(c.getId(), source.getId()))
+                .filter(c -> !isSameAuthor(source, c))
                 .filter(c -> oppositeType.equalsIgnoreCase(c.getPostType()))
                 .toList());
         if (candidates.isEmpty()) {
@@ -228,12 +231,14 @@ public class SmartMatchService {
 
         String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/api/search";
         Map<String, Object> response = restTemplate.postForObject(endpoint, entity, Map.class);
-        return parseAiMatchesResponse(response);
+        return parseAiMatchesResponse(source, response);
     }
 
     @SuppressWarnings("unchecked")
-    private List<SmartMatchItemDto> parseAiMatchesResponse(Map<String, Object> response) {
+    private List<SmartMatchItemDto> parseAiMatchesResponse(Post source, Map<String, Object> response) {
         if (response != null && response.get("matches") instanceof List<?> list) {
+            String oppositeType = "LOST".equalsIgnoreCase(source.getPostType()) ? "FOUND" : "LOST";
+            Set<Long> sourceOwnerIds = extractOwnerIds(source);
             List<Long> matchedIds = new ArrayList<>();
             for (Object obj : list) {
                 if (obj instanceof Map<?, ?> item) {
@@ -286,6 +291,9 @@ public class SmartMatchService {
                     }
 
                     Post live = postId != null ? livePostsById.get(postId) : null;
+                    if (postId != null && Objects.equals(postId, source.getId())) {
+                        continue;
+                    }
                     if (postId != null && !livePostsById.isEmpty() && live == null) {
                         // Bài trong SQLite cũ không còn OPEN/VISIBLE trong PostgreSQL -> dọn khỏi AI index
                         if (aiIndexSyncService != null) {
@@ -295,6 +303,10 @@ public class SmartMatchService {
                     }
 
                     if (live != null) {
+                        // Chặn tuyệt đối bài đăng của chính chủ bài (cùng createdBy hoặc account) hoặc cùng loại bài
+                        if (isSameAuthor(source, live) || !oppositeType.equalsIgnoreCase(live.getPostType())) {
+                            continue;
+                        }
                         List<String> liveImages = extractAllImageUrls(live);
                         SmartMatchItemDto dto = new SmartMatchItemDto(
                                 live.getId(),
@@ -316,6 +328,12 @@ public class SmartMatchService {
                         dto.setCandDetectedItem(candDetected);
                         dtoList.add(dto);
                     } else {
+                        Long rawAuthorId = parseLongOrNull(m.get("authorId"));
+                        Long rawAccountId = parseLongOrNull(m.get("accountId"));
+                        if ((rawAuthorId != null && sourceOwnerIds.contains(rawAuthorId))
+                                || (rawAccountId != null && sourceOwnerIds.contains(rawAccountId))) {
+                            continue;
+                        }
                         SmartMatchItemDto dto = new SmartMatchItemDto(
                                 postId != null ? postId : 0L,
                                 (String) m.get("title"),
@@ -369,7 +387,7 @@ public class SmartMatchService {
 
         String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/api/match";
         Map<String, Object> response = restTemplate.postForObject(endpoint, entity, Map.class);
-        return parseAiMatchesResponse(response);
+        return parseAiMatchesResponse(source, response);
     }
 
     private List<SmartMatchItemDto> computeNativeFallbackMatches(Post source, List<Post> candidates) {
@@ -383,7 +401,7 @@ public class SmartMatchService {
         String srcImg = extractFirstImageUrl(source);
 
         for (Post cand : candidates) {
-            if (Objects.equals(source.getId(), cand.getId())) {
+            if (Objects.equals(source.getId(), cand.getId()) || isSameAuthor(source, cand)) {
                 continue;
             }
             String candText = (cand.getTitle() + " " + cand.getDescription()).toLowerCase();
@@ -498,6 +516,7 @@ public class SmartMatchService {
         map.put("imageUrl", allImageUrls.isEmpty() ? null : allImageUrls.get(0));
         map.put("imageUrls", allImageUrls);
         map.put("authorId", extractAuthorId(post));
+        map.put("accountId", post.getAccount() != null ? post.getAccount().getId() : null);
         map.put("authorName", post.getCreatedBy() != null ? post.getCreatedBy().getFullName() : "");
         map.put("postType", post.getPostType());
         map.put("status", post.getStatus());
@@ -515,11 +534,34 @@ public class SmartMatchService {
         return null;
     }
 
+    private Set<Long> extractOwnerIds(Post post) {
+        Set<Long> ids = new HashSet<>();
+        if (post == null) return ids;
+        if (post.getCreatedBy() != null && post.getCreatedBy().getId() != null) {
+            ids.add(post.getCreatedBy().getId());
+        }
+        if (post.getAccount() != null && post.getAccount().getId() != null) {
+            ids.add(post.getAccount().getId());
+        }
+        return ids;
+    }
+
+    private static Long parseLongOrNull(Object val) {
+        if (val instanceof Number n) return n.longValue();
+        if (val != null) {
+            try {
+                return Long.parseLong(String.valueOf(val).trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return null;
+    }
+
     private boolean isSameAuthor(Post a, Post b) {
-        Long authorA = extractAuthorId(a);
-        Long authorB = extractAuthorId(b);
-        if (authorA != null && authorB != null) {
-            return Objects.equals(authorA, authorB);
+        Set<Long> ownersA = extractOwnerIds(a);
+        Set<Long> ownersB = extractOwnerIds(b);
+        if (!ownersA.isEmpty() && !ownersB.isEmpty()) {
+            return !Collections.disjoint(ownersA, ownersB);
         }
         return false;
     }

@@ -306,6 +306,7 @@ public class AiIndexSyncService {
         map.put("imageUrl", allImageUrls.isEmpty() ? null : allImageUrls.get(0));
         map.put("imageUrls", allImageUrls);
         map.put("authorId", extractAuthorId(post));
+        map.put("accountId", post.getAccount() != null ? post.getAccount().getId() : null);
         map.put("authorName", post.getCreatedBy() != null ? post.getCreatedBy().getFullName() : "");
         map.put("postType", post.getPostType());
         map.put("status", post.getStatus());

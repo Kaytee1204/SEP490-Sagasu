@@ -168,14 +168,22 @@ class SmartMatcher:
     @staticmethod
     def _is_same_author(source_item: Dict[str, Any], cand: Dict[str, Any]) -> bool:
         """
-        Kiểm tra 2 bài đăng có cùng một người đăng hay không.
-        Ưu tiên so sánh `authorId`; nếu thiếu `authorId` thì fallback so sánh `authorName` (không phân biệt hoa thường).
+        Kiểm tra 2 bài đăng có cùng một người đăng / chủ tài khoản hay không.
+        So sánh tập (authorId, accountId); nếu thiếu cả hai mới fallback sang authorName.
         Trả về True -> BỎ QUA ứng viên, tuyệt đối không so sánh đồ do cùng 1 người đăng.
         """
-        src_author_id = source_item.get("authorId")
-        cand_author_id = cand.get("authorId")
-        if src_author_id is not None and cand_author_id is not None:
-            return str(src_author_id).strip() == str(cand_author_id).strip()
+        src_ids = {
+            str(v).strip()
+            for v in (source_item.get("authorId"), source_item.get("accountId"))
+            if v is not None and str(v).strip()
+        }
+        cand_ids = {
+            str(v).strip()
+            for v in (cand.get("authorId"), cand.get("accountId"))
+            if v is not None and str(v).strip()
+        }
+        if src_ids and cand_ids:
+            return not src_ids.isdisjoint(cand_ids)
 
         src_author_name = (source_item.get("authorName") or "").strip().lower()
         cand_author_name = (cand.get("authorName") or "").strip().lower()
@@ -670,6 +678,8 @@ class SmartMatcher:
             if src_id is not None and cand.get("id") is not None and str(src_id) == str(cand.get("id")):
                 continue
             if not self._is_opposite_post_type(src_type, cand.get("postType")):
+                continue
+            if self._is_same_author(source_item, cand):
                 continue
             eligible_candidates.append(cand)
 
