@@ -44,6 +44,28 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(new ErrorResponse(ErrorCode.BAD_REQUEST.getCode(), "Dữ liệu gửi lên không hợp lệ hoặc thiếu phần data"));
     }
 
+    // Request-level errors raised by Spring MVC itself: answer with the matching 4xx and a fixed message,
+    // instead of falling into handleGenericException (HTTP 500 + raw framework message).
+    @ExceptionHandler(org.springframework.web.bind.MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorResponse> handleMissingParameter(Exception ex) {
+        return ResponseEntity.badRequest().body(new ErrorResponse(ErrorCode.BAD_REQUEST.getCode(), "Thiếu tham số bắt buộc trong yêu cầu"));
+    }
+
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleUnsupportedMediaType(Exception ex) {
+        return ResponseEntity.status(415).body(new ErrorResponse("ERR_415", "Định dạng dữ liệu gửi lên không được hỗ trợ"));
+    }
+
+    @ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethodNotAllowed(Exception ex) {
+        return ResponseEntity.status(405).body(new ErrorResponse("ERR_405", "Phương thức không được hỗ trợ cho đường dẫn này"));
+    }
+
+    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    public ResponseEntity<ErrorResponse> handleNoResource(Exception ex) {
+        return ResponseEntity.status(404).body(new ErrorResponse("ERR_404", "Không tìm thấy đường dẫn yêu cầu"));
+    }
+
     @ExceptionHandler(AppException.class)
     public ResponseEntity<ErrorResponse> handleAppException(AppException ex) {
         ErrorCode errorCode = ex.getErrorCode();

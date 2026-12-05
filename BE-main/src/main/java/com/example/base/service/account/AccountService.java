@@ -323,6 +323,10 @@ public class AccountService {
             throw new AppException(ErrorCode.BAD_REQUEST, "Ngày gia hạn phải ở tương lai");
         }
 
+        // Giữ lại giá trị cũ để ghi audit log sau khi lưu
+        AccountRole oldRole = account.getRole();
+        boolean deleting = request.getStatus() == AccountStatus.DELETED && account.getStatus() != AccountStatus.DELETED;
+
         // Chỉ ADMIN mới được phép thay đổi Role (Vai trò)
         if (request.getRole() != null && request.getRole() != account.getRole()) {
             if (actor == null || actor.getRole() != AccountRole.ADMIN) {
@@ -395,6 +399,16 @@ public class AccountService {
             auditLog.setDetails(details);
             loginAuditLogRepository.save(auditLog);
         }
+        if (saved.getRole() != oldRole) {
+            Map<String, Object> details = new HashMap<>();
+            details.put("oldRole", oldRole != null ? oldRole.name() : null);
+            details.put("newRole", saved.getRole().name());
+            details.put("changedById", actor != null ? actor.getId() : null);
+            saveAccountAudit(saved, "ACCOUNT_ROLE_CHANGED", details);
+        }
+        if (deleting) {
+            saveAccountAudit(saved, "ACCOUNT_DELETED", deletionDetails(actor));
+        }
         return accountMapper.toDto(saved);
     }
 
@@ -410,11 +424,30 @@ public class AccountService {
 
         enforceRoleHierarchy(actor, account.getRole());
 
+        boolean alreadyDeleted = account.getStatus() == AccountStatus.DELETED;
         account.setStatus(AccountStatus.DELETED);
         Account saved = accountRepository.save(account);
         revokeAllRefreshTokens(account.getId());
+        if (!alreadyDeleted) {
+            saveAccountAudit(saved, "ACCOUNT_DELETED", deletionDetails(actor));
+        }
 
         return accountMapper.toDto(saved);
+    }
+
+    private Map<String, Object> deletionDetails(Account actor) {
+        Map<String, Object> details = new HashMap<>();
+        details.put("deletedById", actor != null ? actor.getId() : null);
+        return details;
+    }
+
+    private void saveAccountAudit(Account account, String eventType, Map<String, Object> details) {
+        LoginAuditLog auditLog = new LoginAuditLog();
+        auditLog.setAccount(account);
+        auditLog.setEventType(eventType);
+        auditLog.setSuccess(true);
+        auditLog.setDetails(details);
+        loginAuditLogRepository.save(auditLog);
     }
 
     @Transactional
