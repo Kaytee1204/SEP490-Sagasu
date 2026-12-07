@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.util.StreamUtils;
@@ -28,6 +29,7 @@ import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
@@ -117,13 +119,26 @@ public class DataInitializer {
             AccountRepository accountRepository,
             PasswordEncoder passwordEncoder,
             DataSource dataSource,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            Environment environment
     ) {
         return args -> {
             // 0. Chuẩn hóa role cũ, tạo cột search_document cho bảng post, đảm bảo 16 danh mục và chạy migrations SQL
             migrateLegacyAccountRoles(dataSource);
             ensureCoreSchemaAndDefaults(dataSource);
             runSqlMigrations(dataSource);
+
+            if (!environment.getProperty("app.seed.demo-enabled", Boolean.class, true)) {
+                bootstrapAdmin(accountRepository, passwordEncoder, environment);
+                String datasetOwnerEmail = environment.getProperty("app.seed.dataset-owner-email", "").trim();
+                if (StringUtils.hasText(datasetOwnerEmail)) {
+                    Account owner = accountRepository.findByEmailIgnoreCase(datasetOwnerEmail)
+                            .filter(account -> account.getRole() == AccountRole.USER && account.getStatus() == AccountStatus.ACTIVE)
+                            .orElseThrow(() -> new IllegalStateException("The dataset owner must be an active USER account"));
+                    seedR2DatasetPostsIfMissing(dataSource, owner.getId());
+                }
+                return;
+            }
 
             // 1. Seed tài khoản ADMIN: admin / 123
             Account admin = accountRepository.findByEmailIgnoreCase("admin").orElse(null);
@@ -248,7 +263,7 @@ public class DataInitializer {
 
             // 5. Đồng bộ toàn bộ tài khoản demo trước để các bài R2 map đúng chủ sở hữu, sau đó nạp R2 + dữ liệu demo snapshot (news, claims, notifications)
             LocalDemoSnapshotImporter.syncAccountsOnly(accountRepository, passwordEncoder, objectMapper);
-            seedR2DatasetPostsIfMissing(dataSource);
+            seedR2DatasetPostsIfMissing(dataSource, null);
             LocalDemoSnapshotImporter.importIfNeeded(dataSource, accountRepository, passwordEncoder, objectMapper);
 
             log.info("==================================================================");
@@ -261,6 +276,29 @@ public class DataInitializer {
             log.info("Swagger UI  : http://localhost:8080/swagger-ui.html");
             log.info("==================================================================");
         };
+    }
+
+    private void bootstrapAdmin(AccountRepository accounts, PasswordEncoder encoder, Environment environment) {
+        if (!accounts.findByRole(AccountRole.ADMIN).isEmpty()) {
+            return;
+        }
+
+        String email = environment.getRequiredProperty("app.seed.admin-email").strip().toLowerCase(Locale.ROOT);
+        String password = environment.getRequiredProperty("app.seed.admin-password");
+        if (!email.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+") || password.length() < 12
+                || password.getBytes(StandardCharsets.UTF_8).length > 72 || password.isBlank()) {
+            throw new IllegalStateException("Set a valid bootstrap admin email and a password of at least 12 characters and at most 72 bytes");
+        }
+
+        Account admin = new Account();
+        admin.setFullName("Quản trị viên");
+        admin.setEmail(email);
+        admin.setPasswordHash(encoder.encode(password));
+        admin.setRole(AccountRole.ADMIN);
+        admin.setStatus(AccountStatus.ACTIVE);
+        admin.setMustChangePassword(false);
+        accounts.save(admin);
+        log.info("Bootstrap administrator created");
     }
 
     private void migrateLegacyAccountRoles(DataSource dataSource) {
@@ -401,7 +439,7 @@ public class DataInitializer {
         }
     }
 
-    private void seedR2DatasetPostsIfMissing(DataSource dataSource) {
+    private void seedR2DatasetPostsIfMissing(DataSource dataSource, Long datasetOwnerId) {
         ClassPathResource resource = new ClassPathResource("seed/r2_dataset_manifest.tsv.gz");
         if (!resource.exists()) {
             return;
@@ -494,7 +532,8 @@ public class DataInitializer {
                         continue;
                     }
 
-                    Long authorId = accountByEmail.getOrDefault(ownerEmail, accountByEmail.get("user"));
+                    Long authorId = datasetOwnerId != null ? datasetOwnerId
+                            : accountByEmail.getOrDefault(ownerEmail, accountByEmail.get("user"));
                     if (authorId == null) continue;
 
                     String catKey = categoryName.trim().toLowerCase();

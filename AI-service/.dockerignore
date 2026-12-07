@@ -1,0 +1,5 @@
+**/__pycache__
+.venv
+venv
+weights/*
+!weights/face_detection_yunet_2023mar.onnx

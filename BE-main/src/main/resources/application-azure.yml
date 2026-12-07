@@ -1,0 +1,19 @@
+spring:
+  jpa:
+    show-sql: false
+
+app:
+  ai:
+    service-url: http://ai-service:8000
+  auth:
+    test-login-enabled: false
+  chat:
+    allowed-origins: ${SAGASU_PUBLIC_URL}
+  seed:
+    demo-enabled: false
+    admin-email: ${SAGASU_ADMIN_EMAIL:}
+    admin-password: ${SAGASU_ADMIN_PASSWORD:}
+    dataset-owner-email: ${SAGASU_DATASET_OWNER_EMAIL:}
+
+office:
+  frontend-base-url: ${SAGASU_PUBLIC_URL}
