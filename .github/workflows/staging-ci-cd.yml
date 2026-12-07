@@ -58,9 +58,9 @@ jobs:
         run: npm run build:staging
 
   deploy-azure-vm:
-    name: Deploy Staging to Azure VM
+    name: Deploy main to Azure VM
     needs: [backend-build, frontend-build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency:
       group: azure-vm-deploy
@@ -84,8 +84,8 @@ jobs:
           set -euo pipefail
           cd ~/SEP490-Sagasu
           git fetch --prune origin
-          git checkout staging
-          git reset --hard origin/staging
+          git checkout main
+          git reset --hard origin/main
           docker compose --env-file .env.azure -f compose.azure.yml up -d --build --remove-orphans
           docker image prune -f
           docker compose --env-file .env.azure -f compose.azure.yml ps

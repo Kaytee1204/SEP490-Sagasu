@@ -34,7 +34,7 @@ Bộ nạp gán bài mẫu cho tài khoản này và bỏ qua các mã bài mẫ
 
 ## Cập nhật code
 
-Từ nhánh đã chọn trên VM, chạy `git pull --ff-only` rồi chạy lại lệnh `up -d --build`. Docker giữ các volume của PostgreSQL, AI và TLS. Dùng `pg_dump` để sao lưu PostgreSQL trước các lần cập nhật có thay đổi schema.
+Mỗi lần merge vào `main`, GitHub Actions (job `deploy-azure-vm`) tự SSH vào VM, cập nhật code và chạy lại `up -d --build`. Job cần các secret `AZURE_VM_HOST`, `AZURE_VM_USER`, `AZURE_VM_SSH_KEY`, và NSG phải cho GitHub runner vào port 22. Deploy tay: trên VM chạy `git pull --ff-only` rồi chạy lại lệnh `up -d --build`. Docker giữ các volume của PostgreSQL, AI và TLS. Dùng `pg_dump` để sao lưu PostgreSQL trước các lần cập nhật có thay đổi schema.
 
 ```bash
 docker compose --env-file .env.azure -f compose.azure.yml exec -T postgres \
