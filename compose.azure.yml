@@ -70,6 +70,7 @@ services:
       - backend
     environment:
       SAGASU_PUBLIC_URL: ${SAGASU_PUBLIC_URL:?Set SAGASU_PUBLIC_URL in .env.azure}
+      SAGASU_REDIRECT_HOSTS: ${SAGASU_REDIRECT_HOSTS:-http://redirect.invalid}
     ports:
       - "80:80"
       - "443:443"

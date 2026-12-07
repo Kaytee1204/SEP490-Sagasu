@@ -7,3 +7,8 @@
 		reverse_proxy frontend:80
 	}
 }
+
+# Extra hostnames (www, old domains) that permanently redirect to the public URL.
+{$SAGASU_REDIRECT_HOSTS} {
+	redir {$SAGASU_PUBLIC_URL}{uri} permanent
+}
