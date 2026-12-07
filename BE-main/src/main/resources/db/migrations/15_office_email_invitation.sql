@@ -18,7 +18,7 @@ ALTER TABLE appointment ADD CONSTRAINT chk_appointment_response_deadline CHECK
 CREATE UNIQUE INDEX IF NOT EXISTS uq_appointment_response_token ON appointment(response_token_hash) WHERE response_token_hash IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_appointment_pending_response ON appointment(response_deadline)
     WHERE status = 'SCHEDULED' AND response_status = 'PENDING';
-ALTER TABLE claim_activity DROP CONSTRAINT chk_claim_activity_transition;
+ALTER TABLE claim_activity DROP CONSTRAINT IF EXISTS chk_claim_activity_transition;
 ALTER TABLE claim_activity ADD CONSTRAINT chk_claim_activity_transition CHECK ((
     (action = 'SUBMIT' AND from_status IS NULL AND to_status = 'PENDING')
     OR (action = 'APPROVE' AND from_status = 'PENDING' AND to_status = 'APPROVED')
