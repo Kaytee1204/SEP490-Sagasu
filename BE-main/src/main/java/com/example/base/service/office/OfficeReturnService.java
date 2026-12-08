@@ -387,6 +387,7 @@ public class OfficeReturnService {
         }
         jdbc.update("update office_handover set status='COMPLETED',confirmed_at=clock_timestamp(),completion_method='RECIPIENT',version=version+1 where handover_id=?",h.id());
         c.completeReceipt(); c.getPost().markReturnedFromOffice();
+        com.example.base.service.post.SmartMatchService.bumpCorpusVersion();
         appeals.close(c);
         String summary = "Người nhận đã xác nhận nhận đúng và đủ tài sản theo biên bản bàn giao.";
         activities.save(new ClaimActivity(c,actor,"CONFIRM_RECEIPT","APPROVED",summary));

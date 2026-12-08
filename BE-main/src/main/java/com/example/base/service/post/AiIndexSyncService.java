@@ -43,6 +43,8 @@ public class AiIndexSyncService {
 
     private final PostRepository postRepository;
     private final ImageStorage imageStorage;
+    private final RestTemplate quickRestTemplate;
+    private final RestTemplate syncRestTemplate;
     private final AtomicBoolean syncInProgress = new AtomicBoolean(false);
     private final AtomicInteger indexedLostCount = new AtomicInteger(0);
     private final AtomicInteger indexedFoundCount = new AtomicInteger(0);
@@ -54,6 +56,8 @@ public class AiIndexSyncService {
     public AiIndexSyncService(PostRepository postRepository, ImageStorage imageStorage) {
         this.postRepository = postRepository;
         this.imageStorage = imageStorage;
+        this.quickRestTemplate = createRestTemplate(1500, 3000);
+        this.syncRestTemplate = createRestTemplate(3000, 15000);
     }
 
     /**
@@ -106,9 +110,8 @@ public class AiIndexSyncService {
     @SuppressWarnings("unchecked")
     private void refreshIndexedCountsQuick() {
         try {
-            RestTemplate rest = createRestTemplate(1500, 3000);
             String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/health";
-            Map<String, Object> health = rest.getForObject(endpoint, Map.class);
+            Map<String, Object> health = quickRestTemplate.getForObject(endpoint, Map.class);
             if (health != null && health.get("vectorIndex") instanceof Map<?, ?> idxStats) {
                 Object lostObj = idxStats.get("lostIndexedPosts");
                 Object foundObj = idxStats.get("foundIndexedPosts");
@@ -153,12 +156,12 @@ public class AiIndexSyncService {
                 deletePostAsync(post.getId());
                 return;
             }
-            RestTemplate rest = createRestTemplate(3000, 15000);
+            SmartMatchService.bumpCorpusVersion();
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(toItemMap(post), headers);
             String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/api/index/upsert";
-            rest.postForObject(endpoint, entity, Map.class);
+            syncRestTemplate.postForObject(endpoint, entity, Map.class);
         } catch (Exception ex) {
             log.debug("Async AI index upsert skipped for post {}: {}", post.getId(), ex.getMessage());
         }
@@ -169,10 +172,10 @@ public class AiIndexSyncService {
      */
     @Async
     public void deletePostAsync(long postId) {
+        SmartMatchService.bumpCorpusVersion();
         try {
-            RestTemplate rest = createRestTemplate(3000, 5000);
             String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/api/index/" + postId;
-            rest.delete(endpoint);
+            syncRestTemplate.delete(endpoint);
         } catch (Exception ex) {
             log.debug("Async AI index delete skipped for post {}: {}", postId, ex.getMessage());
         }

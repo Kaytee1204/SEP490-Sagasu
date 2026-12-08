@@ -46,12 +46,20 @@ public class OfficeManagementService {
             p.add(cb.isNull(root.get("deletedAt")));
             if (!keyword.isEmpty()) {
                 var author = root.join("createdBy");
+                var combined = cb.concat(
+                    cb.concat(
+                        cb.concat(cb.coalesce(root.get("title"), ""), " "),
+                        cb.concat(cb.coalesce(root.get("description"), ""), " ")
+                    ),
+                    cb.concat(
+                        cb.concat(cb.coalesce(author.get("fullName"), ""), " "),
+                        cb.concat(cb.coalesce(author.get("email"), ""), " ")
+                    )
+                );
                 p.add(cb.or(
-                    cb.gt(cb.locate(cb.lower(root.get("title")),keyword),0),
-                    cb.gt(cb.locate(cb.lower(root.get("description")),keyword),0),
-                    cb.gt(cb.locate(cb.lower(author.get("fullName")),keyword),0),
-                    cb.gt(cb.locate(cb.lower(author.get("email")),keyword),0),
-                    cb.equal(root.get("id").as(String.class),keyword)));
+                    cb.gt(cb.function("sagasu_fuzzy_match", Integer.class, combined, cb.literal(keyword)), 0),
+                    cb.gt(cb.function("sagasu_fuzzy_match", Integer.class, cb.coalesce(root.get("locationText"), ""), cb.literal(keyword)), 0),
+                    cb.equal(root.get("id").as(String.class), keyword.replaceFirst("^#", ""))));
             }
             if(!"ALL".equals(type)) p.add(cb.equal(root.get("postType"),type));
             if(!"ALL".equals(status)) p.add(cb.equal(root.get("status"),status));
@@ -76,6 +84,7 @@ public class OfficeManagementService {
         if(!Set.of("VISIBLE","HIDDEN").contains(p.getModerationStatus()) || p.getModerationStatus().equals(request.status()))
             throw bad("Chỉ ẩn bài đang hiển thị hoặc gỡ ẩn bài đang bị ẩn.");
         p.moderate(request.status(),request.reason().strip(),actor); posts.flush();
+        com.example.base.service.post.SmartMatchService.bumpCorpusVersion();
         if (p.getAccount() != null) {
             if ("HIDDEN".equals(request.status())) {
                 notifications.notifyUser(p.getAccount().getId(), "POST_HIDDEN",
@@ -130,7 +139,13 @@ public class OfficeManagementService {
         var data=receipts.findAll((root,cq,cb)-> {
             var p=new ArrayList<Predicate>(); p.add(cb.equal(root.get("status"),"IN_STORAGE"));
             p.add(cb.equal(root.get("reviewStatus"),"ACCEPTED"));
-            p.add(cb.or(cb.gt(cb.locate(cb.lower(root.get("title")),keyword),0),cb.gt(cb.locate(cb.lower(root.get("receiptCode")),keyword),0)));
+            if (!keyword.isEmpty()) {
+                var combined = cb.concat(
+                    cb.concat(cb.coalesce(root.get("title"), ""), " "),
+                    cb.coalesce(root.get("receiptCode"), "")
+                );
+                p.add(cb.gt(cb.function("sagasu_fuzzy_match", Integer.class, combined, cb.literal(keyword)), 0));
+            }
             if(locationId!=null) p.add(root.get("storageLocation").get("id").in(ids));
             return cb.and(p.toArray(Predicate[]::new));
         },page(page));

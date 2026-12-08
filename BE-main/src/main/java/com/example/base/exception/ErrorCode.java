@@ -97,7 +97,9 @@ public enum ErrorCode {
     OTP_INVALID(HttpStatus.BAD_REQUEST, "OTP_400_INVALID", "Mã OTP không chính xác"),
     OTP_MAX_ATTEMPTS(HttpStatus.BAD_REQUEST, "OTP_400_MAX", "Đã vượt quá số lần nhập sai mã OTP cho phép"),
     EXCEL_PARSE_ERROR(HttpStatus.BAD_REQUEST, "EXCEL_400",
-            "Không thể đọc file Excel, vui lòng kiểm tra định dạng .xlsx/.xls");
+            "Không thể đọc file Excel, vui lòng kiểm tra định dạng .xlsx/.xls"),
+    AI_RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "AI_429_RATE_LIMIT",
+            "Bạn thao tác tìm kiếm AI quá nhanh. Vui lòng thử lại sau vài giây.");
 
     private final HttpStatus httpStatus;
     private final String code;

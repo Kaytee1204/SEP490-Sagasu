@@ -186,12 +186,10 @@ public class ReportReviewService {
         """;
       args.addAll(List.of(status, status, target, target));
       if (!query.isEmpty()) {
-        String pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
         where += """
-          and (r.description ilike ? or a.full_name ilike ? or p.title ilike ?
-            or subject.full_name ilike ? or r.reason_label_snapshot ilike ?)
+          and sagasu_fuzzy_match(concat_ws(' ', r.description, a.full_name, p.title, subject.full_name, r.reason_label_snapshot), ?) > 0
           """;
-        args.addAll(Collections.nCopies(5, pattern));
+        args.add(query);
       }
       if ("UNASSIGNED".equals(assignee)) where += " and r.assigned_to is null";
       if ("MINE".equals(assignee)) {
@@ -1476,6 +1474,7 @@ public class ReportReviewService {
         "update post set status='RETURNED',updated_at=now() where post_id=?",
         c.get("post_id")
       );
+      com.example.base.service.post.SmartMatchService.bumpCorpusVersion();
       jdbc.update(
         "insert into claim_activity(claim_id,actor_id,action,from_status,to_status,reason,created_at) values(?,?,'CONFIRM_RECEIPT','APPROVED','COMPLETED',?,now())",
         c.get("claim_id"),

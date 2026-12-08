@@ -1,4 +1,9 @@
+import asyncio
+import contextlib
 import logging
+import os
+import threading
+import time
 from typing import List, Dict, Any, Optional
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +15,67 @@ from src.sensitive_detector import SensitiveRegionDetector
 # Cấu hình log cho AI service để theo dõi thời gian xử lý và tỷ lệ cache hit/miss
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("ai_service")
+
+# ── BẢO VỆ QUÁ TẢI ĐƠN SERVER (Nhóm 1: Concurrency Semaphore + Queue Timeout) ──
+# Giới hạn số luồng chạy inference YOLO/CLIP đồng thời để tránh tràn RAM/VRAM (OOM) khi 100 người gọi cùng lúc.
+# Request vượt quá thời gian chờ trả HTTP 503 để Backend tự động fallback sang FuzzyTextMatcher.
+MAX_CONCURRENT_INFERENCE = max(
+    1,
+    int(os.getenv("AI_MAX_CONCURRENCY", str(max(2, min(4, os.cpu_count() or 2))))),
+)
+INFERENCE_QUEUE_TIMEOUT_SEC = max(1.0, float(os.getenv("AI_QUEUE_TIMEOUT_SEC", "20.0")))
+_inference_semaphore = threading.BoundedSemaphore(MAX_CONCURRENT_INFERENCE)
+_metrics_lock = threading.Lock()
+_active_inference = 0
+_queued_requests = 0
+_rejected_overload = 0
+_total_queue_wait_ms = 0.0
+
+
+@contextlib.contextmanager
+def acquire_inference_slot(endpoint_name: str):
+    """Giới hạn số tác vụ inference nặng chạy song song, có timeout chống treo/tràn RAM."""
+    global _active_inference, _queued_requests, _rejected_overload, _total_queue_wait_ms
+    wait_start = time.perf_counter()
+    with _metrics_lock:
+        _queued_requests += 1
+    acquired = _inference_semaphore.acquire(timeout=INFERENCE_QUEUE_TIMEOUT_SEC)
+    wait_ms = (time.perf_counter() - wait_start) * 1000.0
+    if not acquired:
+        with _metrics_lock:
+            _queued_requests = max(0, _queued_requests - 1)
+            _rejected_overload += 1
+        logger.warning(
+            f"[Overload Guard] {endpoint_name} timed out waiting {wait_ms:.0f}ms "
+            f"(max_concurrency={MAX_CONCURRENT_INFERENCE})"
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Hệ thống AI đang xử lý nhiều yêu cầu đồng thời. Vui lòng thử lại sau vài giây.",
+        )
+
+    with _metrics_lock:
+        _queued_requests = max(0, _queued_requests - 1)
+        _active_inference += 1
+        _total_queue_wait_ms += wait_ms
+    try:
+        yield
+    finally:
+        with _metrics_lock:
+            _active_inference = max(0, _active_inference - 1)
+        _inference_semaphore.release()
+
+
+def _concurrency_stats() -> Dict[str, Any]:
+    with _metrics_lock:
+        return {
+            "maxConcurrency": MAX_CONCURRENT_INFERENCE,
+            "queueTimeoutSec": INFERENCE_QUEUE_TIMEOUT_SEC,
+            "activeInference": _active_inference,
+            "queuedRequests": _queued_requests,
+            "rejectedOverload": _rejected_overload,
+            "totalQueueWaitMs": round(_total_queue_wait_ms, 1),
+        }
 
 # Khởi tạo ứng dụng FastAPI đóng vai trò microservice đối sánh đa phương thức (Kiến trúc 3 lớp)
 app = FastAPI(
@@ -102,6 +168,7 @@ def health_check():
         "clipReady": matcher.clip.vision_model is not None and matcher.clip.text_model is not None,
         "vectorStore": matcher.store.stats(),
         "vectorIndex": matcher.index.stats(),
+        "concurrency": _concurrency_stats(),
     }
 
 
@@ -145,8 +212,11 @@ def index_single_post(item: ItemData):
     AI-service chạy YOLO + CLIP + HSV đúng 1 lần duy nhất và lưu vào MultimodalVectorIndex.
     """
     try:
-        info = matcher.index_posts([item.model_dump()])
+        with acquire_inference_slot("/api/index/upsert"):
+            info = matcher.index_posts([item.model_dump()])
         return {"code": 200, "message": "Indexed post successfully", "data": info}
+    except HTTPException:
+        raise
     except Exception as ex:
         logger.error(f"Error indexing post {item.id}: {ex}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(ex))
@@ -160,8 +230,11 @@ def index_bulk_posts(req: BulkIndexRequest):
     """
     try:
         items_dict = [it.model_dump() for it in req.items]
-        info = matcher.index_posts(items_dict)
+        with acquire_inference_slot("/api/index/bulk"):
+            info = matcher.index_posts(items_dict)
         return {"code": 200, "message": "Bulk indexed posts successfully", "data": info}
+    except HTTPException:
+        raise
     except Exception as ex:
         logger.error(f"Error bulk indexing posts: {ex}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(ex))
@@ -197,13 +270,14 @@ def search_indexed_items(req: SearchRequest):
     try:
         source_dict = req.sourceItem.model_dump()
         recent_list = [c.model_dump() for c in req.recentCandidates] if req.recentCandidates else []
-        ranked_results, telemetry = matcher.search_indexed(
-            source_item=source_dict,
-            top_k_per_channel=req.topKPerChannel,
-            top_n=req.topN,
-            include_rejected=req.includeRejected,
-            recent_candidates=recent_list,
-        )
+        with acquire_inference_slot("/api/search"):
+            ranked_results, telemetry = matcher.search_indexed(
+                source_item=source_dict,
+                top_k_per_channel=req.topKPerChannel,
+                top_n=req.topN,
+                include_rejected=req.includeRejected,
+                recent_candidates=recent_list,
+            )
         return MatchResponse(
             code=200,
             message="Successfully searched indexed corpus (3-layer pipeline)",
@@ -211,6 +285,8 @@ def search_indexed_items(req: SearchRequest):
             matches=ranked_results,
             telemetry=telemetry,
         )
+    except HTTPException:
+        raise
     except Exception as ex:
         logger.error(f"Error during indexed search: {ex}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(ex))
@@ -225,12 +301,13 @@ def match_items(req: MatchRequest):
         source_dict = req.sourceItem.model_dump()
         candidates_dict = [c.model_dump() for c in req.candidates]
 
-        ranked_results = matcher.match(
-            source_dict,
-            candidates_dict,
-            include_rejected=req.includeRejected,
-            top_n=req.topN,
-        )
+        with acquire_inference_slot("/api/match"):
+            ranked_results = matcher.match(
+                source_dict,
+                candidates_dict,
+                include_rejected=req.includeRejected,
+                top_n=req.topN,
+            )
 
         return MatchResponse(
             code=200,
@@ -238,9 +315,16 @@ def match_items(req: MatchRequest):
             totalCandidates=len(ranked_results),
             matches=ranked_results,
         )
+    except HTTPException:
+        raise
     except Exception as ex:
         logger.error(f"Error during matching: {ex}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(ex))
+
+
+def _detect_sensitive_guarded(raw: bytes) -> Dict[str, Any]:
+    with acquire_inference_slot("/api/detect-sensitive"):
+        return sensitive_detector.detect_bytes(raw)
 
 
 @app.post("/api/detect-sensitive")
@@ -255,7 +339,7 @@ async def detect_sensitive_regions(file: UploadFile = File(...)):
             raise HTTPException(status_code=400, detail="File ảnh trống.")
         if len(raw) > 10 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Kích thước ảnh vượt quá 10MB.")
-        result = sensitive_detector.detect_bytes(raw)
+        result = await asyncio.to_thread(_detect_sensitive_guarded, raw)
         return {
             "code": 200,
             "message": "Detected sensitive regions",

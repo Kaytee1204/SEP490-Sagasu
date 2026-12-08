@@ -315,6 +315,257 @@ class PostServiceTest {
         }
     }
 
+    @Test
+    void findTextSuggestions_matchesSpacelessUnaccentedOutOfOrderAndTypos() {
+        Account lostOwner = account(5L);
+        Account finder = account(8L);
+        Category walletCat = category(3L, "Ví tiền & Giấy tờ cá nhân");
+        Category earphoneCat = category(12L, "Máy tính & Thiết bị điện tử");
+        Category otherCat = category(9L, "Đồ dùng khác");
+
+        // Bài báo mất (LOST) gõ không dấu + bỏ khoảng trắng + đảo ký tự + sai chính tả + đảo thứ tự từ
+        Post lost = Post.lost(lostOwner, otherCat,
+                "Mat den pedor viad",
+                "Ben trong co thesinhvein FPT",
+                "Thu iven tang 2",
+                OffsetDateTime.now().minusDays(10));
+        ReflectionTestUtils.setField(lost, "id", 300L);
+
+        // Ứng viên 1 (FOUND): chuẩn tiếng Việt có dấu -> phải khớp gợi ý dù khác category & xa thời gian
+        Post candWallet = Post.found(finder, walletCat,
+                "Nhặt được ví da nam Pedro màu đen",
+                "Có thẻ sinh viên FPT bên trong",
+                "Thư viện tầng 2",
+                OffsetDateTime.now().minusHours(4), "P2P", null);
+        ReflectionTestUtils.setField(candWallet, "id", 301L);
+
+        // Ứng viên 2 (FOUND): đồ vật hoàn toàn khác -> không được gợi ý nhầm
+        Post candUnrelated = Post.found(finder, earphoneCat,
+                "Nhặt được bình giữ nhiệt inox",
+                "Bình màu bạc để trên bàn học",
+                "Nhà ăn căng tin",
+                OffsetDateTime.now().minusHours(2), "P2P", null);
+        ReflectionTestUtils.setField(candUnrelated, "id", 302L);
+
+        when(posts.findVisibleDetail(300L)).thenReturn(Optional.of(lost));
+        when(posts.findAllCandidateIdsForCrossMatching(eq("FOUND"), eq(300L), eq(5L), any()))
+                .thenReturn(List.of(301L, 302L));
+        when(posts.findVisibleByIds(List.of(301L, 302L))).thenReturn(List.of(candWallet, candUnrelated));
+
+        var suggestions = service.findTextSuggestions(300L, 5L, AccountRole.USER);
+
+        assertEquals(1, suggestions.size());
+        assertEquals(301L, suggestions.getFirst().id());
+        assertTrue(suggestions.getFirst().matchScore() >= 35);
+    }
+
+    @Test
+    void findTextSuggestions_matchesWhenFinderWroteSpacelessAndTypoInFoundPost() {
+        Account lostOwner = account(5L);
+        Account finder = account(8L);
+        Category techCat = category(12L, "Máy tính & Thiết bị điện tử");
+        Category otherCat = category(9L, "Đồ dùng khác");
+
+        // Người mất gõ tiếng Việt chuẩn
+        Post lost = Post.lost(lostOwner, techCat,
+                "Mất tai nghe AirPods Pro màu trắng",
+                "Rơi hộp sạc tai nghe không dây",
+                "Nhà xe tòa Alpha",
+                OffsetDateTime.now().minusDays(12));
+        ReflectionTestUtils.setField(lost, "id", 400L);
+
+        // Người nhặt gõ vội bỏ khoảng trắng + đảo ký tự ("taingeh airpdos mautrang", "nhaxe alhpa")
+        Post candFoundSpacelessTypo = Post.found(finder, otherCat,
+                "Nhat duoc taingeh airpdos mautrang",
+                "Hop sac khong day",
+                "Nhaxe alhpa",
+                OffsetDateTime.now().minusHours(3), "P2P", null);
+        ReflectionTestUtils.setField(candFoundSpacelessTypo, "id", 401L);
+
+        when(posts.findVisibleDetail(400L)).thenReturn(Optional.of(lost));
+        when(posts.findAllCandidateIdsForCrossMatching(eq("FOUND"), eq(400L), eq(5L), any()))
+                .thenReturn(List.of(401L));
+        when(posts.findVisibleByIds(List.of(401L))).thenReturn(List.of(candFoundSpacelessTypo));
+
+        var suggestions = service.findTextSuggestions(400L, 5L, AccountRole.USER);
+
+        assertEquals(1, suggestions.size());
+        assertEquals(401L, suggestions.getFirst().id());
+    }
+
+    @Test
+    void findTextSuggestions_matchesShortPrefixAcrossDifferentCategoriesWithoutDropping() {
+        Account lostOwner = account(8L);
+        Account finder1 = account(3L);
+        Account finder2 = account(7L);
+        Category kidsCat = category(11L, "Đồ dùng trẻ em");
+        Category personalCat = category(9L, "Đồ dùng cá nhân");
+        Category otherCat = category(10L, "Đồ dùng khác");
+
+        // Bài LOST gõ tiền tố ngắn 3 ký tự "iro", danh mục "Đồ dùng trẻ em"
+        Post lost = Post.lost(lostOwner, kidsCat, "iro", "a", "a", OffsetDateTime.now().minusMinutes(5));
+        ReflectionTestUtils.setField(lost, "id", 4249L);
+
+        // Ứng viên 1: khác danh mục, tiêu đề "ironman"
+        Post candTitle = Post.found(finder1, personalCat, "ironman", "haha", "a",
+                OffsetDateTime.now().minusMinutes(2), "P2P", null);
+        ReflectionTestUtils.setField(candTitle, "id", 4250L);
+
+        // Ứng viên 2: khác danh mục, khác địa điểm, 3 ngày trước, mô tả chứa "ironman màu đỏ"
+        Post candDesc = Post.found(finder2, otherCat, "Lego", "ironman màu đỏ", "Sân trường",
+                OffsetDateTime.now().minusDays(3), "P2P", null);
+        ReflectionTestUtils.setField(candDesc, "id", 4245L);
+
+        when(posts.findVisibleDetail(4249L)).thenReturn(Optional.of(lost));
+        when(posts.findAllCandidateIdsForCrossMatching(eq("FOUND"), eq(4249L), eq(8L), any()))
+                .thenReturn(List.of(4250L, 4245L));
+        when(posts.findVisibleByIds(List.of(4250L, 4245L))).thenReturn(List.of(candTitle, candDesc));
+
+        var suggestions = service.findTextSuggestions(4249L, 8L, AccountRole.USER);
+
+        assertEquals(2, suggestions.size());
+        assertEquals(4250L, suggestions.get(0).id());
+        assertEquals(4245L, suggestions.get(1).id());
+    }
+
+    @Test
+    void smartMatchService_cachesResultsInvalidatesOnCorpusBumpAndEnforcesRateLimit() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger aiCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        com.sun.net.httpserver.HttpServer aiStub = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        aiStub.createContext("/api/match", exchange -> {
+            aiCalls.incrementAndGet();
+            byte[] resp = """
+                    {"code":200,"message":"ok","totalCandidates":1,"matches":[
+                      {"id":202,"matchScore":88.5,"matchReason":"Khớp hình ảnh"}
+                    ]}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        aiStub.start();
+        try {
+            var storage = mock(com.example.base.storage.ImageStorage.class);
+            SmartMatchService smartMatch = new SmartMatchService(posts, storage, null);
+            ReflectionTestUtils.setField(smartMatch, "aiServiceUrl",
+                    "http://127.0.0.1:" + aiStub.getAddress().getPort());
+            ReflectionTestUtils.setField(smartMatch, "rateLimitMaxRequests", 2);
+            ReflectionTestUtils.setField(smartMatch, "rateLimitWindowMs", 60_000L);
+
+            Account lostUser = account(5L);
+            Account finderUser = account(9L);
+            Category cardCat = category(2L, "Giấy tờ / Thẻ");
+
+            Post lostSource = Post.lost(lostUser, cardCat, "Mất thẻ sinh viên", "Mô tả", "Alpha",
+                    OffsetDateTime.now().minusHours(2));
+            ReflectionTestUtils.setField(lostSource, "id", 501L);
+
+            Post foundCand = Post.found(finderUser, cardCat, "Nhặt được thẻ sinh viên", "Mô tả", "Alpha",
+                    OffsetDateTime.now().minusHours(1), "P2P", null);
+            ReflectionTestUtils.setField(foundCand, "id", 202L);
+
+            when(posts.findVisibleDetail(501L)).thenReturn(Optional.of(lostSource));
+            when(posts.findAllCandidateIdsForCrossMatching(eq("FOUND"), eq(501L), eq(5L), any()))
+                    .thenReturn(List.of(202L));
+            when(posts.findVisibleByIds(List.of(202L))).thenReturn(List.of(foundCand));
+
+            // Lần 1: miss cache -> gọi AI (aiCalls = 1)
+            var first = smartMatch.findSmartMatches(501L, 5L, AccountRole.USER);
+            // Lần 2 & 3: hit cache -> KHÔNG gọi AI lại, KHÔNG trừ hạn mức rate-limit (aiCalls vẫn = 1)
+            var second = smartMatch.findSmartMatches(501L, 5L, AccountRole.USER);
+            var third = smartMatch.findSmartMatches(501L, 5L, AccountRole.USER);
+            assertEquals(1, aiCalls.get());
+            assertEquals(1, first.size());
+            assertEquals(1, second.size());
+            assertEquals(1, third.size());
+
+            // Có bài đăng mới -> bumpCorpusVersion() tự vô hiệu hóa cache -> gọi AI lần 2 (aiCalls = 2)
+            SmartMatchService.bumpCorpusVersion();
+            smartMatch.findSmartMatches(501L, 5L, AccountRole.USER);
+            assertEquals(2, aiCalls.get());
+
+            // Vô hiệu hóa cache lần nữa -> vượt giới hạn 2 request/phút -> ném AI_RATE_LIMITED (HTTP 429)
+            SmartMatchService.bumpCorpusVersion();
+            AppException ex = assertThrows(AppException.class,
+                    () -> smartMatch.findSmartMatches(501L, 5L, AccountRole.USER));
+            assertEquals(ErrorCode.AI_RATE_LIMITED, ex.getErrorCode());
+        } finally {
+            aiStub.stop(0);
+        }
+    }
+
+    @Test
+    void smartMatchService_coalescesConcurrentRequestsForSameUncachedPostIntoSingleAiCall() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger aiCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        com.sun.net.httpserver.HttpServer aiStub = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        aiStub.createContext("/api/match", exchange -> {
+            aiCalls.incrementAndGet();
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            byte[] resp = """
+                    {"code":200,"message":"ok","totalCandidates":1,"matches":[
+                      {"id":202,"matchScore":91.0,"matchReason":"Khớp hình ảnh"}
+                    ]}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        aiStub.start();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(10);
+        try {
+            var storage = mock(com.example.base.storage.ImageStorage.class);
+            SmartMatchService smartMatch = new SmartMatchService(posts, storage, null);
+            ReflectionTestUtils.setField(smartMatch, "aiServiceUrl",
+                    "http://127.0.0.1:" + aiStub.getAddress().getPort());
+
+            Account lostUser = account(5L);
+            Account finderUser = account(9L);
+            Category cardCat = category(2L, "Giấy tờ / Thẻ");
+
+            Post lostSource = Post.lost(lostUser, cardCat, "Mất thẻ sinh viên", "Mô tả", "Alpha",
+                    OffsetDateTime.now().minusHours(2));
+            ReflectionTestUtils.setField(lostSource, "id", 601L);
+
+            Post foundCand = Post.found(finderUser, cardCat, "Nhặt được thẻ sinh viên", "Mô tả", "Alpha",
+                    OffsetDateTime.now().minusHours(1), "P2P", null);
+            ReflectionTestUtils.setField(foundCand, "id", 202L);
+
+            when(posts.findVisibleDetail(601L)).thenReturn(Optional.of(lostSource));
+            when(posts.findAllCandidateIdsForCrossMatching(eq("FOUND"), eq(601L), eq(5L), any()))
+                    .thenReturn(List.of(202L));
+            when(posts.findVisibleByIds(List.of(202L))).thenReturn(List.of(foundCand));
+
+            // 10 luồng gọi đồng thời vào cùng 1 bài chưa có cache -> Singleflight phải gom thành ĐÚNG 1 lần gọi AI
+            java.util.concurrent.CountDownLatch startGate = new java.util.concurrent.CountDownLatch(1);
+            List<java.util.concurrent.Future<List<com.example.base.dto.post.SmartMatchItemDto>>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                futures.add(pool.submit(() -> {
+                    startGate.await();
+                    return smartMatch.findSmartMatches(601L, 5L, AccountRole.USER);
+                }));
+            }
+            startGate.countDown();
+
+            for (var f : futures) {
+                var result = f.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                assertEquals(1, result.size());
+                assertEquals(202L, result.getFirst().getId());
+            }
+            assertEquals(1, aiCalls.get());
+        } finally {
+            pool.shutdownNow();
+            aiStub.stop(0);
+        }
+    }
+
     private static Account account(Long id) {
         Account a = new Account();
         a.setId(id);

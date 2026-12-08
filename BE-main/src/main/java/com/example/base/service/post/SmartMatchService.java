@@ -23,28 +23,66 @@ import org.springframework.web.client.RestTemplate;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Service
 public class SmartMatchService {
 
     private static final Logger log = LoggerFactory.getLogger(SmartMatchService.class);
+    private static final int MAX_CACHE_ENTRIES = 500;
+    private static final int MAX_RATE_LIMIT_BUCKETS = 2000;
+
+    // Global corpus version bumped whenever a post is created/updated/hidden/deleted/returned so cached AI results never go stale
+    private static final AtomicLong CORPUS_VERSION = new AtomicLong(0);
+
+    private record CachedMatchResult(List<SmartMatchItemDto> items, long expiresAtMs, long corpusVersion) {}
 
     private final PostRepository postRepository;
     private final ImageStorage imageStorage;
     private final AiIndexSyncService aiIndexSyncService;
+    private final RestTemplate aiSearchRestTemplate;
+    private final RestTemplate aiDetectRestTemplate;
+    private final ConcurrentHashMap<String, CachedMatchResult> matchCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CompletableFuture<List<SmartMatchItemDto>>> inFlightMatches = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Deque<Long>> userRateLimitBuckets = new ConcurrentHashMap<>();
 
     @Value("${app.ai.service-url:http://localhost:8000}")
     private String aiServiceUrl;
+
+    @Value("${app.ai.cache-ttl-ms:120000}")
+    private long cacheTtlMs = 120_000L;
+
+    @Value("${app.ai.rate-limit-max-requests:15}")
+    private int rateLimitMaxRequests = 15;
+
+    @Value("${app.ai.rate-limit-window-ms:60000}")
+    private long rateLimitWindowMs = 60_000L;
 
     @Autowired
     public SmartMatchService(PostRepository postRepository, ImageStorage imageStorage, AiIndexSyncService aiIndexSyncService) {
         this.postRepository = postRepository;
         this.imageStorage = imageStorage;
         this.aiIndexSyncService = aiIndexSyncService;
+        this.aiSearchRestTemplate = createRestTemplate(5000, 30000);
+        this.aiDetectRestTemplate = createRestTemplate(4000, 15000);
     }
 
     public SmartMatchService(PostRepository postRepository, ImageStorage imageStorage) {
         this(postRepository, imageStorage, null);
+    }
+
+    public static void bumpCorpusVersion() {
+        CORPUS_VERSION.incrementAndGet();
+    }
+
+    private static RestTemplate createRestTemplate(int connectTimeoutMs, int readTimeoutMs) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(connectTimeoutMs);
+        factory.setReadTimeout(readTimeoutMs);
+        return new RestTemplate(factory);
     }
 
     @Transactional(readOnly = true)
@@ -74,6 +112,56 @@ public class SmartMatchService {
             throw new AppException(ErrorCode.FORBIDDEN, "Chỉ chủ bài đăng, Quản trị viên (Admin) hoặc Quản lý (Manager) mới có thể sử dụng tính năng đối sánh AI cho bài đăng này.");
         }
 
+        // 1. Kiểm tra In-Memory Cache ngắn hạn (TTL 120s, tự động vô hiệu hóa khi bài gốc sửa hoặc kho bài thay đổi)
+        //    Cache HIT trả về tức thì (< 5ms) và KHÔNG trừ hạn mức rate-limit của người dùng.
+        long currentCorpusVersion = CORPUS_VERSION.get();
+        String cacheKey = buildCacheKey(source);
+        List<SmartMatchItemDto> cached = getCachedMatches(cacheKey, currentCorpusVersion);
+        if (cached != null) {
+            return cached;
+        }
+
+        // 2. Singleflight (tương đương sync = true): nếu nhiều người cùng bấm 1 bài chưa có cache tại cùng thời điểm,
+        //    CHỈ 1 luồng đầu tiên gọi AI-service, các luồng còn lại chờ chung kết quả để tránh Cache Stampede.
+        String flightKey = cacheKey + ":" + currentCorpusVersion;
+        CompletableFuture<List<SmartMatchItemDto>> newFuture = new CompletableFuture<>();
+        CompletableFuture<List<SmartMatchItemDto>> existingFuture = inFlightMatches.putIfAbsent(flightKey, newFuture);
+        if (existingFuture != null) {
+            try {
+                return existingFuture.get(35, TimeUnit.SECONDS);
+            } catch (Exception ex) {
+                log.debug("Singleflight follower fallback for post {}: {}", postId, ex.getMessage());
+            }
+        }
+
+        try {
+            // Double-check cache sau khi nhận quyền leader (phòng trường hợp request trước vừa ghi xong)
+            cached = getCachedMatches(cacheKey, currentCorpusVersion);
+            if (cached != null) {
+                newFuture.complete(cached);
+                return cached;
+            }
+
+            // 3. Sliding-window Rate Limit theo người dùng (chống spam F5 làm nghẽn AI-service)
+            enforceRateLimit(viewerId);
+
+            List<SmartMatchItemDto> computed = computeSmartMatchesUncached(source, postId, cacheKey, currentCorpusVersion);
+            newFuture.complete(computed);
+            return computed;
+        } catch (Throwable ex) {
+            newFuture.completeExceptionally(ex);
+            throw ex;
+        } finally {
+            inFlightMatches.remove(flightKey, newFuture);
+        }
+    }
+
+    private List<SmartMatchItemDto> computeSmartMatchesUncached(
+            Post source,
+            long postId,
+            String cacheKey,
+            long currentCorpusVersion
+    ) {
         // ── KIẾN TRÚC 3 LỚP (Đảm bảo đủ cả LOST & FOUND, không bao giờ chặn request người dùng) ──
         // - Kiểm tra riêng loại bài đối diện (`oppositeType`) đã được đồng bộ đủ vào AI Index chưa.
         // - Nếu đã đủ -> gọi thẳng `POST /api/search` (quét 100% toàn bộ DB qua 4 kênh Recall -> Top 10 trong ~30-70ms).
@@ -100,6 +188,7 @@ public class SmartMatchService {
             if (oppositeSynced) {
                 List<SmartMatchItemDto> indexedResults = callPythonAiSearch(source, quickCandidates);
                 if (indexedResults != null && (!indexedResults.isEmpty() || quickCandidates.isEmpty())) {
+                    putCachedMatches(cacheKey, indexedResults, currentCorpusVersion);
                     return indexedResults;
                 }
             } else if (aiIndexSyncService != null) {
@@ -109,6 +198,7 @@ public class SmartMatchService {
             if (!quickCandidates.isEmpty()) {
                 List<SmartMatchItemDto> quickResults = callPythonAiService(source, quickCandidates);
                 if (quickResults != null) {
+                    putCachedMatches(cacheKey, quickResults, currentCorpusVersion);
                     return quickResults;
                 }
             }
@@ -117,7 +207,7 @@ public class SmartMatchService {
                     aiServiceUrl, ex.getMessage());
         }
 
-        // Fallback Java thuần (chỉ chạy khi Python AI-service bị tắt/mất kết nối)
+        // Fallback Java thuần (chỉ chạy khi Python AI-service bị tắt/mất kết nối hoặc quá tải 503)
         List<Long> candidateIds = postRepository.findAllCandidateIdsForCrossMatching(
                 oppositeType,
                 postId,
@@ -174,13 +264,8 @@ public class SmartMatchService {
             headers.setContentType(MediaType.MULTIPART_FORM_DATA);
             HttpEntity<org.springframework.util.MultiValueMap<String, Object>> entity = new HttpEntity<>(body, headers);
 
-            SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-            factory.setConnectTimeout(4000);
-            factory.setReadTimeout(15000);
-            RestTemplate restTemplate = new RestTemplate(factory);
-
             String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/api/detect-sensitive";
-            Map<String, Object> response = restTemplate.postForObject(endpoint, entity, Map.class);
+            Map<String, Object> response = aiDetectRestTemplate.postForObject(endpoint, entity, Map.class);
             if (response != null && response.get("data") instanceof Map<?, ?> dataMap) {
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("regions", dataMap.get("regions") != null ? dataMap.get("regions") : List.of());
@@ -209,11 +294,6 @@ public class SmartMatchService {
      */
     @SuppressWarnings("unchecked")
     private List<SmartMatchItemDto> callPythonAiSearch(Post source, List<Post> recentCandidates) {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(5000);
-        factory.setReadTimeout(30000);
-        RestTemplate restTemplate = new RestTemplate(factory);
-
         List<Map<String, Object>> recentList = recentCandidates == null
                 ? Collections.emptyList()
                 : recentCandidates.stream().map(this::toItemMap).toList();
@@ -230,7 +310,7 @@ public class SmartMatchService {
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestPayload, headers);
 
         String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/api/search";
-        Map<String, Object> response = restTemplate.postForObject(endpoint, entity, Map.class);
+        Map<String, Object> response = aiSearchRestTemplate.postForObject(endpoint, entity, Map.class);
         return parseAiMatchesResponse(source, response);
     }
 
@@ -337,11 +417,6 @@ public class SmartMatchService {
 
     @SuppressWarnings("unchecked")
     private List<SmartMatchItemDto> callPythonAiService(Post source, List<Post> candidates) {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(5000);
-        factory.setReadTimeout(30000);
-        RestTemplate restTemplate = new RestTemplate(factory);
-
         Map<String, Object> sourceItemMap = toItemMap(source);
         List<Map<String, Object>> candidateList = candidates.stream().map(this::toItemMap).toList();
 
@@ -356,17 +431,82 @@ public class SmartMatchService {
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestPayload, headers);
 
         String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/api/match";
-        Map<String, Object> response = restTemplate.postForObject(endpoint, entity, Map.class);
+        Map<String, Object> response = aiSearchRestTemplate.postForObject(endpoint, entity, Map.class);
         return parseAiMatchesResponse(source, response);
+    }
+
+    private String buildCacheKey(Post source) {
+        String updated = source.getUpdatedAt() != null ? source.getUpdatedAt().toInstant().toString() : "0";
+        return source.getId() + ":" + updated;
+    }
+
+    private List<SmartMatchItemDto> getCachedMatches(String key, long currentCorpusVersion) {
+        if (cacheTtlMs <= 0) {
+            return null;
+        }
+        CachedMatchResult entry = matchCache.get(key);
+        if (entry == null) {
+            return null;
+        }
+        long now = System.currentTimeMillis();
+        if (entry.corpusVersion() != currentCorpusVersion || now >= entry.expiresAtMs()) {
+            matchCache.remove(key, entry);
+            return null;
+        }
+        return entry.items();
+    }
+
+    private void putCachedMatches(String key, List<SmartMatchItemDto> items, long currentCorpusVersion) {
+        if (cacheTtlMs <= 0 || items == null || items.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (matchCache.size() >= MAX_CACHE_ENTRIES) {
+            matchCache.entrySet().removeIf(e ->
+                    e.getValue().expiresAtMs() <= now || e.getValue().corpusVersion() != currentCorpusVersion);
+            if (matchCache.size() >= MAX_CACHE_ENTRIES) {
+                matchCache.clear();
+            }
+        }
+        matchCache.put(key, new CachedMatchResult(List.copyOf(items), now + cacheTtlMs, currentCorpusVersion));
+    }
+
+    private void enforceRateLimit(Long viewerId) {
+        if (viewerId == null || rateLimitMaxRequests <= 0 || rateLimitWindowMs <= 0) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (userRateLimitBuckets.size() >= MAX_RATE_LIMIT_BUCKETS) {
+            userRateLimitBuckets.entrySet().removeIf(e -> {
+                synchronized (e.getValue()) {
+                    while (!e.getValue().isEmpty() && now - e.getValue().peekFirst() >= rateLimitWindowMs) {
+                        e.getValue().pollFirst();
+                    }
+                    return e.getValue().isEmpty();
+                }
+            });
+        }
+        Deque<Long> timestamps = userRateLimitBuckets.computeIfAbsent(viewerId, k -> new ArrayDeque<>());
+        synchronized (timestamps) {
+            while (!timestamps.isEmpty() && now - timestamps.peekFirst() >= rateLimitWindowMs) {
+                timestamps.pollFirst();
+            }
+            if (timestamps.size() >= rateLimitMaxRequests) {
+                throw new AppException(ErrorCode.AI_RATE_LIMITED);
+            }
+            timestamps.addLast(now);
+        }
     }
 
     private List<SmartMatchItemDto> computeNativeFallbackMatches(Post source, List<Post> candidates) {
         List<SmartMatchItemDto> list = new ArrayList<>();
 
-        String srcText = (source.getTitle() + " " + source.getDescription()).toLowerCase();
-        Set<String> srcTokens = tokenize(srcText);
+        String srcText = (source.getTitle() != null ? source.getTitle() : "")
+                + " " + (source.getDescription() != null ? source.getDescription() : "");
+        var srcProfile = com.example.base.util.FuzzyTextMatcher.buildSuggestionProfile(srcText, Set.of(), Set.of());
         String srcCat = source.getCategory() != null ? source.getCategory().getName() : "";
-        String srcLoc = source.getLocationText() != null ? source.getLocationText().toLowerCase() : "";
+        String srcLoc = source.getLocationText() != null ? source.getLocationText() : "";
+        var srcLocProfile = com.example.base.util.FuzzyTextMatcher.buildSuggestionProfile(srcLoc, Set.of(), Set.of());
         OffsetDateTime srcTime = source.getEventAt();
         String srcImg = extractFirstPublicImageUrl(source);
 
@@ -374,19 +514,19 @@ public class SmartMatchService {
             if (Objects.equals(source.getId(), cand.getId()) || isSameAuthor(source, cand)) {
                 continue;
             }
-            String candText = (cand.getTitle() + " " + cand.getDescription()).toLowerCase();
-            Set<String> candTokens = tokenize(candText);
+            String candText = (cand.getTitle() != null ? cand.getTitle() : "")
+                    + " " + (cand.getDescription() != null ? cand.getDescription() : "");
+            var candProfile = com.example.base.util.FuzzyTextMatcher.buildSuggestionProfile(candText, Set.of(), Set.of());
             String candCat = cand.getCategory() != null ? cand.getCategory().getName() : "";
-            String candLoc = cand.getLocationText() != null ? cand.getLocationText().toLowerCase() : "";
+            String candLoc = cand.getLocationText() != null ? cand.getLocationText() : "";
+            var candLocProfile = com.example.base.util.FuzzyTextMatcher.buildSuggestionProfile(candLoc, Set.of(), Set.of());
             OffsetDateTime candTime = cand.getEventAt();
             String candImg = extractFirstPublicImageUrl(cand);
 
-            // 1. Text Similarity (Jaccard token overlap - không thiên vị category)
-            Set<String> intersection = new HashSet<>(srcTokens);
-            intersection.retainAll(candTokens);
-            Set<String> union = new HashSet<>(srcTokens);
-            union.addAll(candTokens);
-            double textSim = union.isEmpty() ? 0.35 : (double) intersection.size() / union.size();
+            // 1. Fuzzy Text Similarity (spaceless, diacritic-insensitive, order-independent, typo/transposition-tolerant)
+            double textSim = (srcProfile.isEmpty() && candProfile.isEmpty())
+                    ? 0.35
+                    : com.example.base.util.FuzzyTextMatcher.scoreSuggestionOverlap(srcProfile, candProfile, 1000) / 1000.0;
 
             // 2. Spatio-temporal similarity
             double timeSim = 0.5;
@@ -396,16 +536,12 @@ public class SmartMatchService {
             }
 
             double spaceSim = 0.4;
-            if (!srcLoc.isBlank() && !candLoc.isBlank()) {
-                if (srcLoc.equals(candLoc)) {
+            if (!srcLocProfile.isEmpty() && !candLocProfile.isEmpty()) {
+                int locScore = com.example.base.util.FuzzyTextMatcher.scoreSuggestionOverlap(srcLocProfile, candLocProfile, 100);
+                if (locScore >= 85) {
                     spaceSim = 1.0;
-                } else {
-                    Set<String> locTokens1 = tokenize(srcLoc);
-                    Set<String> locTokens2 = tokenize(candLoc);
-                    locTokens1.retainAll(locTokens2);
-                    if (!locTokens1.isEmpty()) {
-                        spaceSim = 0.78;
-                    }
+                } else if (locScore >= 35) {
+                    spaceSim = 0.78;
                 }
             }
             double stSim = 0.5 * timeSim + 0.5 * spaceSim;

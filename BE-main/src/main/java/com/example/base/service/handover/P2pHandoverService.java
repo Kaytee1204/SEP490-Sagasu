@@ -136,6 +136,7 @@ public class P2pHandoverService {
         else h.confirm(actor.getId());
         c.completeReceipt();
         c.getPost().markReturnedFromP2pHandover();
+        com.example.base.service.post.SmartMatchService.bumpCorpusVersion();
         activities.save(new ClaimActivity(c, actor, "CONFIRM_RECEIPT", "APPROVED", actor == null ? autoReason : null));
         for(Claim other:claims.findWaitingForReturn(c.getPost().getId())) {
             other.closeAfterReturn();activities.save(new ClaimActivity(other,actor,"AUTO_CLOSE","PENDING","ITEM_RETURNED"));
