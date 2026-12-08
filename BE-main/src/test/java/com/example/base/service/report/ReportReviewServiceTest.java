@@ -95,6 +95,12 @@ class ReportReviewServiceTest {
         return new ReportReviewService.Action(3L, action, "Conclusion", "Basis", targetId, custody);
     }
 
+    // final handover rulings must carry a violation conclusion (GBR-55)
+    private ReportReviewService.Action ruling(String action, boolean custody) {
+        return new ReportReviewService.Action(3L, action, "Conclusion", "Basis", null, custody, null, false, null,
+                new ReportReviewService.HandoverFinding("NO_VIOLATION", null, null));
+    }
+
     private void givenTotals(long reports, long groups) {
         when(jdbc.queryForMap(startsWith("select count(*) as reports"), any(Object[].class)))
                 .thenReturn(Map.of("reports", reports, "groups", groups));
@@ -407,7 +413,7 @@ class ReportReviewServiceTest {
         when(jdbc.queryForList(contains("returning claim_id,claimant_id"), eq(10L)))
                 .thenReturn(List.of(row("claim_id", 21L, "claimant_id", 9L)));
 
-        service.act(5L, action("HANDOVER_COMPLETED", null, true), user);
+        service.act(5L, ruling("HANDOVER_COMPLETED", true), user);
 
         verify(jdbc).update(contains("update p2p_handover set status='COMPLETED'"), eq(1L), eq(70L));
         verify(jdbc).update(contains("update claim set status='COMPLETED'"), eq(20L));
@@ -421,7 +427,7 @@ class ReportReviewServiceTest {
     void utc316_handoverContinue_backToWaitingConfirmation() {
         givenDispute("DISPUTED", "APPROVED");
 
-        service.act(5L, action("HANDOVER_CONTINUE", null, false), user);
+        service.act(5L, ruling("HANDOVER_CONTINUE", false), user);
 
         verify(jdbc).update(contains("status='WAITING_CONFIRMATION'"), eq(70L));
         verify(jdbc, never()).queryForObject(contains("report_id<>?"), eq(Boolean.class), any(Object[].class));
@@ -438,7 +444,7 @@ class ReportReviewServiceTest {
     @Test
     void utc318_handoverRetry_withoutCustodyCheck_rejected() {
         givenDispute("DISPUTED", "APPROVED");
-        assertBad(() -> service.act(5L, action("HANDOVER_RETRY", null, false), user), "Cần xác minh");
+        assertBad(() -> service.act(5L, ruling("HANDOVER_RETRY", false), user), "Cần xác minh");
     }
 
     @Test
@@ -450,20 +456,20 @@ class ReportReviewServiceTest {
     void utc320_handoverOutcome_noP2pHandover_rejected() {
         givenDispute("DISPUTED", "APPROVED");
         rows(jdbc, "select h.* from p2p_handover h");
-        assertBad(() -> service.act(5L, action("HANDOVER_COMPLETED", null, true), user), "chỉ hỗ trợ ghi kết quả xác minh");
+        assertBad(() -> service.act(5L, ruling("HANDOVER_COMPLETED", true), user), "chỉ hỗ trợ ghi kết quả xác minh");
     }
 
     @Test
     void utc321_handoverOutcome_handoverNoLongerDisputed_rejected() {
         givenDispute("COMPLETED", "APPROVED");
-        assertBad(() -> service.act(5L, action("HANDOVER_COMPLETED", null, true), user), "đã thay đổi");
+        assertBad(() -> service.act(5L, ruling("HANDOVER_COMPLETED", true), user), "đã thay đổi");
     }
 
     @Test
     void utc322_handoverCompleted_otherReportHoldsItem_rejected() {
         givenDispute("DISPUTED", "APPROVED");
         when(jdbc.queryForObject(contains("report_id<>?"), eq(Boolean.class), any(Object[].class))).thenReturn(true);
-        assertBad(() -> service.act(5L, action("HANDOVER_COMPLETED", null, true), user), "báo cáo khác");
+        assertBad(() -> service.act(5L, ruling("HANDOVER_COMPLETED", true), user), "báo cáo khác");
     }
 
     // ---------- helpers ----------
