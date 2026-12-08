@@ -41,6 +41,28 @@ const appealFindings = {
   INVALID_CLAIM: "Đã xác minh yêu cầu nhận đồ của người gửi tranh chấp là sai",
 };
 const batchActions = ["RESOLVE", "DISMISS", ...Object.keys(findings)];
+const handoverFindings = {
+  VIOLATION: "Có vi phạm",
+  NO_VIOLATION: "Không phát hiện vi phạm",
+  INSUFFICIENT_EVIDENCE: "Chưa đủ căn cứ",
+};
+const handoverRoles = { FINDER: "Người nhặt", CLAIMANT: "Người nhận" };
+const handoverMeasureLabels = {
+  BAN_POST_7_DAYS: "Cấm đăng tin trong 7 ngày",
+  BAN_CLAIM_7_DAYS: "Cấm gửi yêu cầu nhận đồ mới trong 7 ngày",
+  CLAIM_VIOLATION_BLOCK: "Từ chối yêu cầu nhận đồ và chặn gửi lại trên bài này",
+};
+const handoverMeasureHelp = {
+  BAN_POST_7_DAYS: "Người nhặt không thể tạo bài đăng mới trong 7 ngày kể từ khi lưu kết luận.",
+  BAN_CLAIM_7_DAYS: "Người nhận không thể gửi yêu cầu nhận đồ mới trong 7 ngày, kể cả yêu cầu qua văn phòng.",
+  CLAIM_VIOLATION_BLOCK: "Yêu cầu nhận đồ của người nhận bị từ chối. Người này không thể gửi lại yêu cầu trên bài đăng này.",
+};
+// Rejecting the claim only fits a ruling that withdraws the approval; other rulings keep the same recipient.
+function handoverMeasures(violator, ruling) {
+  if (violator === "FINDER") return ["BAN_POST_7_DAYS"];
+  if (violator === "CLAIMANT") return ruling === "HANDOVER_REOPEN" ? ["CLAIM_VIOLATION_BLOCK", "BAN_CLAIM_7_DAYS"] : ["BAN_CLAIM_7_DAYS"];
+  return [];
+}
 
 export default function DecisionDialog({ action: initialAction, data, onClose, onSaved }) {
   const outcome = initialAction === "CONCLUDE_HANDOVER";
@@ -59,6 +81,9 @@ export default function DecisionDialog({ action: initialAction, data, onClose, o
     : Object.entries(findings);
   const [finding, setFinding] = useState("");
   const [measure, setMeasure] = useState("");
+  const [handoverFinding, setHandoverFinding] = useState("");
+  const [violator, setViolator] = useState("");
+  const [handoverMeasure, setHandoverMeasure] = useState("");
   const requiresMeasure = structured && finding === "VIOLATION"
     && (data.report.post_id != null || data.report.claim_id != null);
   const decision = structured ? finding : action;
@@ -81,6 +106,9 @@ export default function DecisionDialog({ action: initialAction, data, onClose, o
   const requiresRecoveryCheck = data.recoveryRequested && action === "HANDOVER_CONTINUE";
   const confirmingCorrection = ["HANDOVER_COMPLETED", "RESOLVE"].includes(action) && ["HANDOVER_WRONG_ITEM", "HANDOVER_MISSING_ITEMS"].includes(data.report.reason_code) && data.caseKind === "HANDOVER_ISSUE";
   const officeHandover = data.handoverSource === "OFFICE";
+  const p2pRuling = isHandoverConclusion && !officeHandover;
+  const violationFound = p2pRuling && handoverFinding === "VIOLATION";
+  const measureOptions = violationFound ? handoverMeasures(violator, action) : [];
   const requiresCustody = confirmingCorrection || requiresRecoveryCheck
     || ["HANDOVER_COMPLETED", "HANDOVER_RETRY", "HANDOVER_REOPEN", "CONFIRM_ITEM_RECOVERY"].includes(action)
     || (isKeepApproval && data.recoveryRequested);
@@ -99,7 +127,8 @@ export default function DecisionDialog({ action: initialAction, data, onClose, o
   const cannotSubmit = busy || !decision || !conclusion.trim() || (requiresMeasure && !measure)
     || (isRecoveryRequest && !holder) || (requiresCustody && !custodyVerified)
     || (isKeepApproval && !appealFinding)
-    || (isWrongRecipientDecision && !wrongRecipientVerified) || (selected.length > 0 && !sameIncident);
+    || (isWrongRecipientDecision && !wrongRecipientVerified) || (selected.length > 0 && !sameIncident)
+    || (p2pRuling && (!handoverFinding || (violationFound && (!violator || !measureOptions.includes(handoverMeasure)))));
 
   function submit(event) {
     event.preventDefault();
@@ -133,6 +162,11 @@ export default function DecisionDialog({ action: initialAction, data, onClose, o
           custodyVerified,
           ...(isKeepApproval && { appealFinding }),
           ...(isWrongRecipientDecision && { wrongRecipientVerified }),
+          ...(p2pRuling && { handoverFinding: {
+            finding: handoverFinding,
+            violator: violationFound ? violator : null,
+            measure: violationFound ? handoverMeasure : null,
+          } }),
         }),
       );
       onClose();
@@ -175,6 +209,9 @@ export default function DecisionDialog({ action: initialAction, data, onClose, o
           Chọn cách xử lý *
           <select autoFocus required disabled={busy} value={choice} onChange={event => {
             changeDecision(setChoice, event.target.value);
+            setHandoverFinding("");
+            setViolator("");
+            setHandoverMeasure("");
             setCustody(false);
             setHolder("");
             setError("");
@@ -205,6 +242,43 @@ export default function DecisionDialog({ action: initialAction, data, onClose, o
             </select>
             {requiresMeasure && !data.availableMeasures?.length && <small>Hiện không có biện pháp áp dụng cho hồ sơ này.</small>}
           </label>}
+        </>}
+        {p2pRuling && <>
+          <fieldset className="rr-decision-choice" disabled={busy}>
+            <legend>Kết luận vi phạm *</legend>
+            {Object.entries(handoverFindings).map(([value, label]) => {
+              const unavailable = value === "VIOLATION" && action === "HANDOVER_UNVERIFIED";
+              return <label key={value}>
+                <input type="radio" name="handoverFinding" value={value} required disabled={unavailable}
+                  checked={handoverFinding === value}
+                  onChange={() => { setHandoverFinding(value); setViolator(""); setHandoverMeasure(""); }} />
+                {label}
+              </label>;
+            })}
+            {action === "HANDOVER_UNVERIFIED" && <small>Sự cố chưa xác minh được nên không thể kết luận có vi phạm.</small>}
+          </fieldset>
+          {violationFound && <fieldset className="rr-decision-choice" disabled={busy}>
+            <legend>Bên vi phạm *</legend>
+            {(data.handoverParties || []).map(party => <label key={party.role}>
+              <input type="radio" name="violator" value={party.role} required checked={violator === party.role}
+                onChange={() => {
+                  setViolator(party.role);
+                  const options = handoverMeasures(party.role, action);
+                  setHandoverMeasure(options.length === 1 ? options[0] : "");
+                }} />
+              {handoverRoles[party.role]} · {party.name}
+            </label>)}
+          </fieldset>}
+          {violationFound && violator && <label>
+            Biện pháp áp dụng *
+            <select required value={handoverMeasure} disabled={busy} onChange={event => setHandoverMeasure(event.target.value)}>
+              <option value="" disabled>Chọn biện pháp</option>
+              {measureOptions.map(value => <option key={value} value={value}>{handoverMeasureLabels[value]}</option>)}
+            </select>
+            {handoverMeasure && <small>{handoverMeasureHelp[handoverMeasure]}</small>}
+            {violator === "CLAIMANT" && action !== "HANDOVER_REOPEN" && <small>Chỉ từ chối được yêu cầu nhận đồ khi chọn "{handoverActionLabel("HANDOVER_REOPEN", data)}".</small>}
+          </label>}
+          {violationFound && <p className="rr-callout">Nếu có hành vi đòi tiền, đe dọa hoặc vi phạm nghiêm trọng, hãy đình chỉ tài khoản thêm tại Quản lý tài khoản.</p>}
         </>}
         {isKeepApproval && <>
           <fieldset className="rr-decision-choice" disabled={busy}>

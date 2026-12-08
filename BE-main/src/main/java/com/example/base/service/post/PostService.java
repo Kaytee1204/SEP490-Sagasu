@@ -45,6 +45,7 @@ public class PostService {
     private final CategoryRepository categories;
     private final ItemReceiptRepository receipts;
     private final ClaimRepository claims;
+    private final com.example.base.service.office.P2pHandoverLock handoverLock;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ImageStorage imageStorage;
@@ -127,7 +128,8 @@ public class PostService {
                 .map(OfficeReceiptDto::from).orElse(null);
         boolean canRequestHandover = viewerId != null && viewerId.equals(post.getAccount().getId())
                 // DaiHV integration: active claims move with the item on physical receipt.
-                && post.canRequestOfficeHandover() && !receipts.existsByPostId(postId);
+                && post.canRequestOfficeHandover() && !receipts.existsByPostId(postId)
+                && !handoverLock.locked(postId);
         return mapper.toDetail(post, viewerId, viewerRole, officeReceipt, canRequestHandover);
     }
 

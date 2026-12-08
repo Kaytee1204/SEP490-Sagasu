@@ -43,9 +43,11 @@ public class OfficeTransferService {
     private final EntityManager em;
     private final com.example.base.service.notification.NotificationService notifications;
     private final PlatformTransactionManager transactions;
+    private final P2pHandoverLock handoverLock;
 
-    private static final String ELIGIBLE = " p.post_type='FOUND' and p.custody_mode='P2P' and p.status in ('OPEN','RESERVED') and p.moderation_status='VISIBLE' and p.deleted_at is null and not exists(select 1 from item_receipt r where r.post_id=p.post_id) and not exists(select 1 from claim c where c.post_id=p.post_id and c.status='COMPLETED') ";
+    private static final String ELIGIBLE = " p.post_type='FOUND' and p.custody_mode='P2P' and p.status in ('OPEN','RESERVED') and p.moderation_status='VISIBLE' and p.deleted_at is null and not exists(select 1 from item_receipt r where r.post_id=p.post_id) and not exists(select 1 from claim c where c.post_id=p.post_id and c.status='COMPLETED') and not " + P2pHandoverLock.LOCKED + " ";
     private static final String EXPIRED_REASON = "Văn phòng chưa tiếp nhận đồ trong thời hạn.";
+    private static final String HANDOVER_IN_PROGRESS = "Món đồ đang trong lượt trao trả giữa người nhặt và người nhận (đã ghi nhận giao đồ hoặc đang có báo cáo sự cố bàn giao). Văn phòng chỉ tiếp nhận sau khi lượt trao trả này kết thúc.";
 
     @Transactional(readOnly=true)
     public List<CounterPerson> counterPeople(String query,CustomUserDetails user) {
@@ -113,7 +115,7 @@ public class OfficeTransferService {
         if (!post.getAccount().getId().equals(actor.getId())) throw bad("Chỉ người đăng được yêu cầu chuyển giao.");
         expireDueForPost(post);
         if (pending(postId)) return post;
-        if (!post.canRequestOfficeHandover() || receipts.existsByPostId(postId)) throw bad("Bài đăng không còn đủ điều kiện chuyển giao.");
+        if (!post.canRequestOfficeHandover() || receipts.existsByPostId(postId) || handoverLock.locked(postId)) throw bad("Bài đăng không còn đủ điều kiện chuyển giao.");
         if (!hasAvailableOfficeStorageSlot()) {
             throw bad("Tất cả kho lưu trữ của văn phòng hiện đã đầy (100/100 slot). Tạm thời chưa thể gửi yêu cầu chuyển giao mới.");
         }
@@ -219,6 +221,7 @@ public class OfficeTransferService {
             reportHolds.requireAvailable(post.getId());
             if (actor.getId().equals(post.getAccount().getId())) throw bad("Người giao không được tự xác nhận tiếp nhận đồ của mình.");
             if (post.getDeletedAt()!=null || !Set.of("OPEN","RESERVED").contains(post.getStatus()) || receipts.existsByPostId(post.getId())) throw bad("Đồ vật đã được xử lý hoặc không còn có thể tiếp nhận.");
+            if (handoverLock.locked(post.getId())) throw bad(HANDOVER_IN_PROGRESS);
             String items=required(request.items(),"Vui lòng ghi danh sách tài sản và phụ kiện tiếp nhận.");
             String condition=required(request.condition(),"Vui lòng ghi tình trạng tài sản khi tiếp nhận.");
             var dossiers=claims.findAllForOfficeTransfer(post.getId());

@@ -17,6 +17,8 @@ import { appealInstruction, appealSteps } from "@/features/reports/utils/reportU
 import { handoverStatusLabels, incidentPhaseLabels } from "@/features/handover/utils/issueForm";
 
 const findings = ["VIOLATION", "NO_VIOLATION", "INSUFFICIENT_EVIDENCE"];
+const handoverFindingLabels = { VIOLATION: "Có vi phạm", NO_VIOLATION: "Không phát hiện vi phạm", INSUFFICIENT_EVIDENCE: "Chưa đủ căn cứ" };
+const handoverOutcomes = ["HANDOVER_COMPLETED", "HANDOVER_CONTINUE", "HANDOVER_RETRY", "HANDOVER_REOPEN", "HANDOVER_UNVERIFIED", "RESOLVE", "DISMISS"];
 const itemMeasures = ["HOLD", "RELEASE", "REQUEST_ITEM_RECOVERY"];
 
 function Submission({ data }) {
@@ -270,6 +272,7 @@ function ProcessingPanel({ data, busy, take, onAsk, onAction }) {
   const takeLabel = groupTransfer ? "Nhận bàn giao vụ việc" : isAppeal || isViolation ? "Nhận xử lý vụ việc" : "Nhận xử lý";
   const conclusion = data.decisions?.findLast(item => findings.includes(item.action)
     || ["OFFICE_ISSUE_CONFIRMED", "OFFICE_ISSUE_DISMISSED"].includes(item.action)
+    || handoverOutcomes.includes(item.action)
     || ["APPEAL_WITHDRAWN", "APPEAL_OFFICE_TRANSFER", "APPEAL_KEEP", "APPEAL_INSUFFICIENT", "APPEAL_REJECT_CLAIM", "APPEAL_REQUIRE_REVIEW", "APPEAL_WRONG_RECIPIENT"].includes(item.action));
   const title = isClosed ? "Tiếp tục xử lý" : caseKind === "HANDOVER_ISSUE" ? "Kết quả bàn giao" : "Kết luận báo cáo";
   const structured = actions.some(value => findings.includes(value));
@@ -288,7 +291,8 @@ function ProcessingPanel({ data, busy, take, onAsk, onAction }) {
     {isClosed && <div className="rr-public-result">
       <strong>{data.withdrawn ? labels.WITHDRAWN : conclusion ? labels[conclusion.action] : "Kết luận đã gửi cho người liên quan"}</strong>
       <p>{report.resolution_note || labels[report.status]}</p>
-      {conclusion?.applied_measure && <small>Biện pháp · {labels[conclusion.applied_measure]}</small>}
+      {conclusion?.handover_finding && <small>Kết luận vi phạm · {handoverFindingLabels[conclusion.handover_finding]}{conclusion.violator && ` · ${conclusion.violator === "FINDER" ? "Người nhặt" : "Người nhận"}`}</small>}
+      {conclusion?.applied_measure && <small>Biện pháp · {conclusion.applied_measure === "CLAIM_VIOLATION_BLOCK" && conclusion.handover_finding ? "Từ chối yêu cầu nhận đồ và chặn gửi lại trên bài này" : labels[conclusion.applied_measure]}</small>}
       {conclusion?.restriction_until && <small>Hết hạn lúc {date(conclusion.restriction_until)}</small>}
     </div>}
     {hold?.reason && <div className="rr-callout">
