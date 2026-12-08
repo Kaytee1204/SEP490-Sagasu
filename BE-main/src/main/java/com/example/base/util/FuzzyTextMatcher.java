@@ -409,14 +409,17 @@ public final class FuzzyTextMatcher {
         if (!src.foldedText().isEmpty() && src.foldedText().equals(cand.foldedText())) {
             return (int) Math.round(maxPoints * 0.85);
         }
-        if (src.compactFolded().length() >= 4 && src.compactFolded().equals(cand.compactFolded())) {
+        if (src.compactFolded().length() >= 3 && src.compactFolded().equals(cand.compactFolded())) {
             return (int) Math.round(maxPoints * 0.84);
         }
 
         double forwardHits = computeDirectionalHits(src, cand);
         double backwardHits = computeDirectionalHits(cand, src);
+
+        // Handle spaced-out letters (e.g. "i r o" -> compact "iro" vs "ironman", or "v í d a" -> "vida" vs "Ví da")
+        int compactBoost = computeCompactContainmentScore(src, cand, maxPoints);
         if (forwardHits <= 0.0 && backwardHits <= 0.0) {
-            return 0;
+            return compactBoost;
         }
 
         int srcSize = Math.max(1, src.unicodeTokens().size());
@@ -437,13 +440,47 @@ public final class FuzzyTextMatcher {
         if (src.unicodeText().length() >= 4
                 && (cand.unicodeText().contains(src.unicodeText()) || src.unicodeText().contains(cand.unicodeText()))) {
             score = Math.max(score, (int) Math.round(maxPoints * 0.82));
-        } else if (src.compactFolded().length() >= 4
-                && (cand.compactFolded().contains(src.compactFolded()) || src.compactFolded().contains(cand.compactFolded()))) {
-            score = Math.max(score, (int) Math.round(maxPoints * 0.76));
+        } else if (compactBoost > 0) {
+            score = Math.max(score, compactBoost);
         }
 
         int floor = effectiveHits >= 1.0 ? Math.min(10, maxPoints / 2) : (effectiveHits >= 0.7 ? Math.min(8, maxPoints / 2) : 4);
         return Math.min(maxPoints, Math.max(floor, score));
+    }
+
+    private static int computeCompactContainmentScore(SuggestionProfile src, SuggestionProfile cand, int maxPoints) {
+        String sCompact = src.compactFolded();
+        String cCompact = cand.compactFolded();
+        if (sCompact.isEmpty() || cCompact.isEmpty()) {
+            return 0;
+        }
+        if (sCompact.length() >= 4 && cCompact.contains(sCompact)) {
+            return (int) Math.round(maxPoints * 0.76);
+        }
+        if (cCompact.length() >= 4 && sCompact.contains(cCompact)) {
+            return (int) Math.round(maxPoints * 0.76);
+        }
+        if (sCompact.length() == 3) {
+            for (String dt : cand.rawFoldedWords()) {
+                if (dt.length() >= 3 && dt.startsWith(sCompact)) {
+                    return (int) Math.round(maxPoints * 0.75);
+                }
+            }
+            if (cCompact.startsWith(sCompact)) {
+                return (int) Math.round(maxPoints * 0.75);
+            }
+        }
+        if (cCompact.length() == 3) {
+            for (String dt : src.rawFoldedWords()) {
+                if (dt.length() >= 3 && dt.startsWith(cCompact)) {
+                    return (int) Math.round(maxPoints * 0.75);
+                }
+            }
+            if (sCompact.startsWith(cCompact)) {
+                return (int) Math.round(maxPoints * 0.75);
+            }
+        }
+        return 0;
     }
 
     private static double computeDirectionalHits(SuggestionProfile from, SuggestionProfile to) {

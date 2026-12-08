@@ -202,8 +202,10 @@ public class PostService {
             SuggestionProfile candTitle = buildTextProfile(cand.getTitle());
             SuggestionProfile candContent = buildTextProfile(joinText(cand.getTitle(), cand.getDescription()));
             int titleScore = FuzzyTextMatcher.scoreSuggestionOverlap(srcTitle, candTitle, 28);
+            int titleInCandContent = FuzzyTextMatcher.scoreSuggestionOverlap(srcTitle, candContent, 30);
             int fullContentScore = FuzzyTextMatcher.scoreSuggestionOverlap(srcContent, candContent, 36);
-            int contentScore = Math.min(40, Math.max(titleScore, fullContentScore + (titleScore >= 12 ? 6 : 0)));
+            int contentScore = Math.min(40, Math.max(Math.max(titleScore, titleInCandContent),
+                    fullContentScore + (titleScore >= 12 ? 6 : 0)));
             if (contentScore >= 8) {
                 score += contentScore;
                 reasons.add(titleScore >= 14 ? "Trùng tên đồ vật" : "Khớp mô tả");

@@ -426,6 +426,18 @@ class PostServiceTest {
         assertEquals(2, suggestions.size());
         assertEquals(4250L, suggestions.get(0).id());
         assertEquals(4245L, suggestions.get(1).id());
+
+        // Kiểm tra thêm trường hợp gõ tách từng chữ cái "i r o" -> vẫn phải khớp "ironman" và "Lego / ironman màu đỏ"
+        Post lostSpaced = Post.lost(lostOwner, kidsCat, "i r o", "a", "a", OffsetDateTime.now().minusMinutes(4));
+        ReflectionTestUtils.setField(lostSpaced, "id", 4251L);
+        when(posts.findVisibleDetail(4251L)).thenReturn(Optional.of(lostSpaced));
+        when(posts.findAllCandidateIdsForCrossMatching(eq("FOUND"), eq(4251L), eq(8L), any()))
+                .thenReturn(List.of(4250L, 4245L));
+
+        var spacedSuggestions = service.findTextSuggestions(4251L, 8L, AccountRole.USER);
+        assertEquals(2, spacedSuggestions.size());
+        assertEquals(4250L, spacedSuggestions.get(0).id());
+        assertEquals(4245L, spacedSuggestions.get(1).id());
     }
 
     @Test
