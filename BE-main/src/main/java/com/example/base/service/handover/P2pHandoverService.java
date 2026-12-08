@@ -372,10 +372,16 @@ public class P2pHandoverService {
         reportHolds.requireAvailable(c.getPost().getId());
         if(c.getPost().getAccount().getId()!=actor)throw new AppException(ErrorCode.FORBIDDEN);
         if(!ready(c)||c.getVersion()!=version||handovers.existsByClaimId(c.getId())||activeIssue(c,null)!=null)throw changed();
+        if(officeTransferPending(c.getPost().getId()))
+            throw new AppException(ErrorCode.HANDOVER_STATE_CHANGED,"Bài đăng đang có yêu cầu nhờ văn phòng giữ đồ. Hãy rút yêu cầu đó trước khi ghi nhận giao đồ cho người nhận.");
         var window = appeals.handoverWindow(c);
         if (window != null && window.blocksHandover()) {
             throw new AppException(ErrorCode.HANDOVER_STATE_CHANGED, "Bàn giao đang tạm dừng do tranh chấp. Vui lòng kiểm tra tiến trình nhận đồ.");
         }
+    }
+    // A finder who asked the office to keep the item must withdraw that request before handing it over directly.
+    private boolean officeTransferPending(long postId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from office_transfer where post_id=? and status='PENDING')",Boolean.class,postId));
     }
     private boolean ready(Claim c) {return !c.isOffice()&&"APPROVED".equals(c.getStatus())&&routing.matches(c,Set.of("RESERVED"));}
     private void participant(Claim c,long actor) {
@@ -420,7 +426,8 @@ public class P2pHandoverService {
             : List.<ReportReasonService.Reason>of();
         var evidence=h==null?List.<ReportService.Evidence>of():jdbc.query("select * from p2p_handover_evidence where handover_id=? order by sort_order",(rs,n)->new ReportService.Evidence(rs.getLong("evidence_id"),images.read(rs.getString("storage_key")),rs.getString("original_name")),h.getId());
         return new Detail(h==null?null:h.getId(),c.getId(),h==null?"NOT_RECORDED":h.getStatus(),h==null?null:h.getNote(),h==null?null:h.getRecordedAt(),h==null?null:h.getConfirmedAt(),h==null?c.getVersion():h.getVersion(),
-            h==null&&reportId==null&&ready&&c.getPost().getAccount().getId()==actor&&!held&&(appealWindow==null||!appealWindow.blocksHandover()),
+            h==null&&reportId==null&&ready&&c.getPost().getAccount().getId()==actor&&!held&&(appealWindow==null||!appealWindow.blocksHandover())
+                &&!officeTransferPending(c.getPost().getId()),
             canRespond,canReport,evidence,issue,held,appealWindow,
             h!=null&&h.getConfirmedBy()!=null&&!Objects.equals(h.getConfirmedBy(),c.getClaimant().getId()),phase,
             c.getPost().getAccount().getFullName(),c.getClaimant().getFullName(),issueReasons,submittedReportId,deadline,resolvedIssueId,

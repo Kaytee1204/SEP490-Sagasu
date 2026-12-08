@@ -49,6 +49,20 @@ public class ReportReviewService {
 
   public enum AppealFinding { INSUFFICIENT_EVIDENCE, INVALID_CLAIM }
 
+  /**
+   * Violation conclusion recorded when a Manager closes a P2P handover issue: whether a party violated the
+   * rules, which party, and one measure from the shared violation measures (GBR-55, UC-66).
+   */
+  public record HandoverFinding(
+    @Size(max = 32) String finding,
+    @Size(max = 16) String violator,
+    @Size(max = 32) String measure
+  ) {}
+
+  /** Final rulings of a P2P handover issue; each one must carry a violation conclusion. */
+  static final Set<String> HANDOVER_RULINGS = Set.of("HANDOVER_COMPLETED", "HANDOVER_CONTINUE", "HANDOVER_RETRY",
+      "HANDOVER_REOPEN", "HANDOVER_UNVERIFIED", "RESOLVE", "DISMISS");
+
   public record Action(
     @NotNull @PositiveOrZero Long version,
     @NotBlank String action,
@@ -58,8 +72,14 @@ public class ReportReviewService {
     boolean custodyVerified,
     @Size(max = 32) String measure,
     boolean wrongRecipientVerified,
-    AppealFinding appealFinding
+    AppealFinding appealFinding,
+    HandoverFinding handoverFinding
   ) {
+    public Action(Long version, String action, String conclusion, String basis, Long targetId,
+        boolean custodyVerified, String measure, boolean wrongRecipientVerified, AppealFinding appealFinding) {
+      this(version, action, conclusion, basis, targetId, custodyVerified, measure, wrongRecipientVerified, appealFinding, null);
+    }
+
     public Action(Long version, String action, String conclusion, String basis, Long targetId, boolean custodyVerified) {
       this(version, action, conclusion, basis, targetId, custodyVerified, null);
     }
@@ -384,6 +404,8 @@ public class ReportReviewService {
         "select full_name from accounts where id=?", assignee).get("full_name"));
     out.put("availableMeasures", assigned && open(r) && "GENERAL".equals(kind)
         ? violationMeasures(r, current) : List.of());
+    out.put("handoverParties", assigned && open(r) && "HANDOVER_ISSUE".equals(kind)
+        && !"OFFICE".equals(current.get("handoverSource")) ? handoverParties(r) : List.of());
     out.put("actions", !officeTransferred && assigned
         ? availableActions(r, current, appeal, kind, p2pDispute, !hold.isEmpty(), recoveryRequested, recovery, issuePhase) : List.of());
     out.put("conflict", conflict);
@@ -407,7 +429,9 @@ public class ReportReviewService {
         """
         select d.decision_id,d.action,d.conclusion,d.basis,d.created_at,
             d.after_state->>'appliedMeasure' as applied_measure,
-            d.after_state->>'restrictionUntil' as restriction_until,a.full_name as actor
+            d.after_state->>'restrictionUntil' as restriction_until,
+            d.after_state->>'handoverFinding' as handover_finding,d.after_state->>'violator' as violator,
+            a.full_name as actor
         from report_decision d join accounts a on a.id=d.actor_id
         where report_id=? order by decision_id
         """,
@@ -839,6 +863,14 @@ public class ReportReviewService {
       throw bad("Thao tác không phù hợp với lý do sự cố bàn giao.");
     if ("HANDOVER_ISSUE".equals(kind) && "RESOLVE".equals(effect) && Set.of("HANDOVER_WRONG_ITEM", "HANDOVER_MISSING_ITEMS").contains(Objects.toString(r.get("reason_code"), "")) && !request.custodyVerified())
       throw bad("Cần xác minh kết quả đổi đồ hoặc giao bổ sung trước khi kết luận.");
+    boolean handoverRuling = "HANDOVER_ISSUE".equals(kind) && !officeIssue && HANDOVER_RULINGS.contains(action);
+    HandoverFinding handoverFinding = handoverRuling ? requireHandoverFinding(request.handoverFinding(), action) : null;
+    Long handoverViolatorId = handoverFinding == null || handoverFinding.violator() == null ? null
+        : handoverParty(handoverFinding.violator(), current);
+    if (handoverFinding != null && handoverFinding.violator() != null && handoverViolatorId == null)
+      throw bad("Chưa xác định được tài khoản của bên vi phạm.");
+    String restrictionMeasure = null;
+    boolean handoverClaimBlocked = false;
     switch (effect) {
       case "OFFICE_ISSUE_CONFIRMED", "OFFICE_ISSUE_DISMISSED" -> {
         if (!officeIssue) throw bad("Kết luận này chỉ áp dụng cho sự cố bàn giao tại văn phòng.");
@@ -874,6 +906,7 @@ public class ReportReviewService {
         restrictedAccount = ((Number) target.get(posting ? "account_id" : "claimant_id")).longValue();
         restrictionUntil = restrictions.restrictForSevenDays(restrictedAccount,
             posting ? SubmissionRestrictions.Action.POST : SubmissionRestrictions.Action.CLAIM, reportId);
+        restrictionMeasure = effect;
         next = "RESOLVED";
       }
       case "REQUEST_POST_CORRECTION" -> {
@@ -1059,6 +1092,18 @@ public class ReportReviewService {
       }
       default -> throw bad("Thao tác không hợp lệ.");
     }
+    if (handoverFinding != null && "VIOLATION".equals(handoverFinding.finding())) {
+      if ("CLAIM_VIOLATION_BLOCK".equals(handoverFinding.measure())) {
+        rejectReopenedClaim(r, actor.getId(), conclusion);
+        handoverClaimBlocked = true;
+      } else {
+        boolean posting = "BAN_POST_7_DAYS".equals(handoverFinding.measure());
+        restrictedAccount = handoverViolatorId;
+        restrictionUntil = restrictions.restrictForSevenDays(handoverViolatorId,
+            posting ? SubmissionRestrictions.Action.POST : SubmissionRestrictions.Action.CLAIM, reportId);
+        restrictionMeasure = handoverFinding.measure();
+      }
+    }
     before.put("context", current);
     var after = context.context(r);
     var afterState = new LinkedHashMap<String, Object>();
@@ -1067,9 +1112,17 @@ public class ReportReviewService {
     boolean officeAppeal = "OFFICE".equals(appeal.get("claim_type"));
     if ("APPEAL_WRONG_RECIPIENT".equals(action) && !officeAppeal) afterState.put("approvalReopened", true);
     if (measure != null) afterState.put("appliedMeasure", measure);
-    if ("CLAIM_VIOLATION_BLOCK".equals(effect)) afterState.put("claimResubmissionBlocked", true);
+    if ("CLAIM_VIOLATION_BLOCK".equals(effect) || handoverClaimBlocked) afterState.put("claimResubmissionBlocked", true);
+    if (handoverFinding != null) {
+      afterState.put("handoverFinding", handoverFinding.finding());
+      if (handoverFinding.violator() != null) {
+        afterState.put("violator", handoverFinding.violator());
+        afterState.put("violatorAccountId", handoverViolatorId);
+        afterState.put("appliedMeasure", handoverFinding.measure());
+      }
+    }
     if (restrictionUntil != null) {
-      afterState.put("appliedMeasure", effect);
+      afterState.put("appliedMeasure", restrictionMeasure);
       afterState.put("restrictionUntil", restrictionUntil.toString());
       afterState.put("restrictedAccountId", restrictedAccount);
     }
@@ -1112,6 +1165,7 @@ public class ReportReviewService {
       }
       Set<Long> recipients = officeConclusion ? Set.of(id(r, "reporter_id")) : participantsFor(r);
       if (restrictedAccount != null) recipients.add(restrictedAccount);
+      if (handoverViolatorId != null) recipients.add(handoverViolatorId);
       Long finderToReview = "APPEAL_WRONG_RECIPIENT".equals(action) && !officeAppeal ? id(appeal, "finder_id") : null;
       if (finderToReview != null) recipients.add(finderToReview);
       String deadlineMessage = receiptConfirmationDueAt == null ? "" :
@@ -1124,8 +1178,10 @@ public class ReportReviewService {
         String reviewMessage = "Hồ sơ đã chấp thuận đã về chờ duyệt. Hãy đối chiếu các hồ sơ và chọn người nhận.";
         String message = (needsReview ? reviewMessage : conclusion) + deadlineMessage;
         if (Objects.equals(recipient, restrictedAccount) && restrictionUntil != null)
-          message += " Tạm cấm " + ("BAN_POST_7_DAYS".equals(effect) ? "đăng tin" : "gửi yêu cầu nhận đồ mới")
+          message += " Tạm cấm " + ("BAN_POST_7_DAYS".equals(restrictionMeasure) ? "đăng tin" : "gửi yêu cầu nhận đồ mới")
               + " đến " + NotificationService.formatVietnamDeadline(restrictionUntil) + ".";
+        if (handoverClaimBlocked && Objects.equals(recipient, handoverViolatorId))
+          message += " Yêu cầu nhận đồ của bạn đã bị từ chối và bạn không thể gửi lại yêu cầu trên bài đăng này.";
         String path = needsReview ? "/bai-dang/" + id(appeal, "post_id") + "/claims?claimStatus=PENDING"
             : "/bao-cao/" + reportId + "#ket-qua";
         if ("OFFICE_ISSUE_CONFIRMED".equals(action)) {
@@ -1224,6 +1280,62 @@ public class ReportReviewService {
     return "PENDING".equals(claim.get("status"))
         && Objects.equals(report.get("claim_id"), claim.get("claim_id"))
         && Objects.equals(report.get("reporter_id"), claim.get("claimant_id"));
+  }
+
+  private List<Map<String, Object>> handoverParties(Map<String, Object> r) {
+    if (r.get("claim_id") == null) return List.of();
+    return jdbc.queryForList("""
+        select 'FINDER' as role, finder.full_name as name from claim c join post p on p.post_id=c.post_id
+          join accounts finder on finder.id=p.account_id where c.claim_id=?
+        union all
+        select 'CLAIMANT', claimant.full_name from claim c join accounts claimant on claimant.id=c.claimant_id where c.claim_id=?
+        """, r.get("claim_id"), r.get("claim_id"));
+  }
+
+  private HandoverFinding requireHandoverFinding(HandoverFinding finding, String action) {
+    if (finding == null || finding.finding() == null || !VIOLATION_FINDINGS.contains(finding.finding()))
+      throw bad("Chọn kết luận vi phạm: có vi phạm, không phát hiện vi phạm hoặc chưa đủ căn cứ.");
+    if (!"VIOLATION".equals(finding.finding())) {
+      if (finding.violator() != null || finding.measure() != null)
+        throw bad("Chỉ chọn bên vi phạm và biện pháp khi kết luận có vi phạm.");
+      return finding;
+    }
+    if ("HANDOVER_UNVERIFIED".equals(action))
+      throw bad("Sự cố chưa xác minh được nên không thể kết luận có vi phạm.");
+    if (finding.measure() == null || !handoverMeasures(finding.violator(), action).contains(finding.measure()))
+      throw bad("Chọn bên vi phạm và một biện pháp phù hợp với kết quả trao trả.");
+    return finding;
+  }
+
+  /**
+   * Measures for the party that violated the rules in a P2P handover. Rejecting the claim fits only when the
+   * ruling also withdraws the approval; any other ruling keeps that claimant as the recipient.
+   */
+  static List<String> handoverMeasures(String violator, String action) {
+    return switch (Objects.toString(violator, "")) {
+      case "FINDER" -> List.of("BAN_POST_7_DAYS");
+      case "CLAIMANT" -> "HANDOVER_REOPEN".equals(action)
+          ? List.of("CLAIM_VIOLATION_BLOCK", "BAN_CLAIM_7_DAYS") : List.of("BAN_CLAIM_7_DAYS");
+      default -> List.of();
+    };
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Long handoverParty(String violator, Map<String, Object> current) {
+    var post = (Map<String, Object>) current.getOrDefault("post", Map.of());
+    var claim = (Map<String, Object>) current.getOrDefault("claim", Map.of());
+    return "FINDER".equals(violator) ? id(post, "account_id") : id(claim, "claimant_id");
+  }
+
+  private void rejectReopenedClaim(Map<String, Object> r, long actor, String conclusion) {
+    long reportId = id(r, "report_id");
+    int rejected = jdbc.update(
+        "update claim set status='REJECTED',updated_at=now(),version=version+1 where claim_id=? and status='PENDING' and claim_type='P2P'",
+        r.get("claim_id"));
+    if (rejected != 1) throw bad("Yêu cầu nhận đồ đã thay đổi nên chưa thể từ chối. Hãy tải lại.");
+    jdbc.update(
+        "insert into claim_activity(claim_id,actor_id,action,from_status,to_status,reason,created_at) values(?,?,'REJECT','PENDING','REJECTED',?,now())",
+        r.get("claim_id"), actor, claimNote(reportId, conclusion) + " Bạn không thể gửi lại yêu cầu trên bài đăng này.");
   }
 
   private static String claimNote(long reportId, String conclusion) {

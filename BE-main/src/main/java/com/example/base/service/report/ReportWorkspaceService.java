@@ -171,14 +171,15 @@ public class ReportWorkspaceService {
                                  and reopened.after_state->>'approvalReopened'='true'))) as approval_reopened,
                        case when w.post_owner then d.after_state->>'appliedMeasure' end as post_measure,
                        d.after_state->>'appliedMeasure' as applied_measure,
-                       d.after_state->>'restrictionUntil' as restriction_until
+                       d.after_state->>'restrictionUntil' as restriction_until,
+                       d.after_state->>'handoverFinding' as handover_finding
                 from workspace w left join lateral (
                     select d.action, d.after_state from report_decision d
                     where d.report_id = w.report_id
                       and d.action in ('VIOLATION', 'NO_VIOLATION', 'INSUFFICIENT_EVIDENCE',
                                        'APPEAL_WITHDRAWN', 'APPEAL_KEEP', 'APPEAL_INSUFFICIENT', 'APPEAL_REJECT_CLAIM', 'APPEAL_REQUIRE_REVIEW',
                                        'APPEAL_WRONG_RECIPIENT', 'APPEAL_OFFICE_TRANSFER', 'HANDOVER_COMPLETED', 'HANDOVER_WITHDRAWN',
-                                       'HANDOVER_CONTINUE', 'HANDOVER_RETRY', 'HANDOVER_REOPEN', 'CLAIM_REJECTED')
+                                       'HANDOVER_CONTINUE', 'HANDOVER_RETRY', 'HANDOVER_REOPEN', 'HANDOVER_UNVERIFIED', 'CLAIM_REJECTED', 'RESOLVE', 'DISMISS')
                     order by d.decision_id desc limit 1
                 ) d on true
                 where w.report_id = :reportId

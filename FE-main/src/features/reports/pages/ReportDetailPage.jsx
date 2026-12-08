@@ -45,6 +45,11 @@ const measureLabels = {
   CLAIM_VIOLATION_BLOCK: 'Đã bác yêu cầu và chặn gửi lại trên bài này',
   BAN_CLAIM_7_DAYS: 'Cấm gửi yêu cầu nhận đồ mới trong 7 ngày',
 };
+const handoverMeasureLabels = {
+  BAN_POST_7_DAYS: 'Người nhặt bị cấm đăng tin trong 7 ngày',
+  BAN_CLAIM_7_DAYS: 'Người nhận bị cấm gửi yêu cầu nhận đồ mới trong 7 ngày',
+  CLAIM_VIOLATION_BLOCK: 'Yêu cầu nhận đồ bị từ chối và không thể gửi lại trên bài này',
+};
 
 export default function ReportDetailPage() {
   const { id } = useParams();
@@ -202,7 +207,8 @@ function ReportDetail({ id }) {
               ? 'Chờ quản lý nhận hồ sơ. Bạn sẽ nhận thông báo khi cần bổ sung thông tin hoặc khi có kết quả.'
               : 'Quản lý đang đối chiếu hồ sơ. Bạn sẽ nhận thông báo nếu cần bổ sung thông tin.'}</p>}
             {concluded && <div id="ket-qua" tabIndex={-1} className="report-note">
-              {!report.withdrawn && <strong>{measureLabels[report.applied_measure] || outcomeLabels[report.outcome] || reportStatuses[displayStatus]}</strong>}
+              {!report.withdrawn && <strong>{(report.handover_finding ? outcomeLabels[report.outcome] : measureLabels[report.applied_measure] || outcomeLabels[report.outcome]) || reportStatuses[displayStatus]}</strong>}
+              {report.handover_finding && report.applied_measure && <p>Biện pháp xử lý vi phạm · {handoverMeasureLabels[report.applied_measure]}</p>}
               <p>{report.resolution_note || submission?.resolutionNote || 'Chưa có ghi chú kết luận.'}</p>
               {report.restriction_until && <p>Hết hạn lúc {formatReportDate(report.restriction_until)}</p>}
               {report.resolved_at && <time dateTime={report.resolved_at}>{officeTransferClosed ? 'Kết thúc lúc' : report.withdrawn ? 'Đã rút lúc' : 'Kết luận lúc'} {formatReportDate(report.resolved_at)}</time>}

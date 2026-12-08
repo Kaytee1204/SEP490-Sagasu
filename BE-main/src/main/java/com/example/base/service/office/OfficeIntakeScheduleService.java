@@ -32,6 +32,7 @@ public class OfficeIntakeScheduleService {
             Account actor=access.require(user,APPROVER);Map<String,Object> t=lock(id);
             if(!"PENDING".equals(t.get("status")) || number(t,"version")!=request.expectedVersion()) throw bad("Yêu cầu đã thay đổi. Hãy tải lại.");
             if(number(t,"requested_by")==actor.getId())throw bad("Nhờ nhân viên khác sắp lịch tiếp nhận đồ của bạn.");
+            requireNoP2pHandover(t);
             appointmentSchedule.validateIntake(request.scheduledAt(), OffsetDateTime.now());
             var previous=active(id);
             if (previous!=null) {
@@ -59,11 +60,18 @@ public class OfficeIntakeScheduleService {
         }
     }
 
+    // An incident report on the finder-to-claimant handover keeps P2P data out of office intake until it closes.
+    private void requireNoP2pHandover(Map<String,Object> transfer) {
+        if(Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from post p where p.post_id=? and "+P2pHandoverLock.LOCKED+")",Boolean.class,transfer.get("post_id"))))
+            throw bad("Món đồ đang trong lượt trao trả giữa người nhặt và người nhận. Chỉ hẹn lịch tiếp nhận sau khi lượt trao trả này kết thúc.");
+    }
+
     public String send(long id,CustomUserDetails user) {
         return new TransactionTemplate(transactions).execute(tx->{
             Account actor=access.require(user,APPROVER);Map<String,Object> t=lock(id);
             if(!"PENDING".equals(t.get("status")))throw bad("Yêu cầu này đã kết thúc.");
             if(number(t,"requested_by")==actor.getId())throw bad("Nhờ nhân viên khác gửi lịch tiếp nhận đồ của bạn.");
+            requireNoP2pHandover(t);
             var a=active(id);
             if (a==null) throw bad("Cần hẹn lịch mới cho yêu cầu này.");
             requireBeforeDeadline(a);
