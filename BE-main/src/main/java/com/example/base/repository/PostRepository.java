@@ -17,19 +17,62 @@ public interface PostRepository extends JpaRepository<Post, Long>, org.springfra
     @Query("select p from Post p where p.id=:id")
     Optional<Post> findForClaimUpdate(@Param("id") long id);
 
-    // Reuse the generated public-text tsvector and its GIN index. Private clues are excluded.
-    String VISIBLE_SEARCH = """
-            from post p where p.moderation_status='VISIBLE' and p.deleted_at is null and p.status <> 'RETURNED'
-              and (:keyword='' or p.search_document @@ plainto_tsquery('simple', :keyword))
+    // 2-phase public search (strictly excludes private_identifiers):
+    // Phase 1 (fast ~15-25ms): exact accented, unaccented, bidirectional spaceless, substring, order-independent multi-word.
+    // Phase 2 (auto-fallback when Phase 1 finds 0 rows): Damerau-Levenshtein typo & adjacent character transposition.
+    String VISIBLE_BASE_PREDICATES = """
+            where p.moderation_status='VISIBLE' and p.deleted_at is null and p.status <> 'RETURNED'
               and (cast(:categoryId as bigint) is null or p.category_id=cast(:categoryId as bigint))
               and (:postType='' or p.post_type=:postType)
-              and (:location='' or strpos(lower(p.location_text), lower(:location)) > 0)
               and (cast(:fromTime as timestamptz) is null or p.event_at >= cast(:fromTime as timestamptz))
               and (cast(:untilTime as timestamptz) is null or p.event_at < cast(:untilTime as timestamptz))
             """;
 
-    @Query(value = "select p.post_id " + VISIBLE_SEARCH + " order by p.created_at desc, p.post_id desc",
-            countQuery = "select count(*) " + VISIBLE_SEARCH, nativeQuery = true)
+    String VISIBLE_TWO_PHASE_CTE = """
+            with fast_hits as (
+                select p.post_id,
+                       case when :keyword='' then 4
+                            when strpos(lower(concat_ws(' ', p.title, p.description, p.location_text, c.name)), lower(btrim(:keyword))) > 0 then 4
+                            else 3 end as match_tier,
+                       p.created_at
+                from post p
+                left join category c on c.category_id = p.category_id
+            """ + VISIBLE_BASE_PREDICATES + """
+                  and (:location='' or sagasu_fast_filter(p.location_text, sagasu_fold(p.location_text), null, :location))
+                  and (:keyword='' or sagasu_fast_filter(
+                      concat_ws(' ', p.title, p.description, p.location_text, c.name),
+                      concat_ws(' ', p.search_folded, c.name_folded),
+                      p.search_compact || coalesce(c.name_compact, ''),
+                      :keyword
+                  ))
+            ),
+            all_hits as (
+                select post_id, match_tier, created_at from fast_hits
+                union all
+                select p.post_id,
+                       case when :keyword='' then 3
+                            else sagasu_match_folded(
+                                concat_ws(' ', p.title, p.description, p.location_text, c.name),
+                                concat_ws(' ', p.search_folded, c.name_folded),
+                                :keyword
+                            ) end as match_tier,
+                       p.created_at
+                from post p
+                left join category c on c.category_id = p.category_id
+            """ + VISIBLE_BASE_PREDICATES + """
+                  and not exists (select 1 from fast_hits)
+                  and (:keyword <> '' or :location <> '')
+                  and (:location='' or sagasu_fuzzy_match(p.location_text, :location) > 0)
+                  and (:keyword='' or sagasu_filter_folded(
+                      concat_ws(' ', p.title, p.description, p.location_text, c.name),
+                      concat_ws(' ', p.search_folded, c.name_folded),
+                      :keyword
+                  ))
+            )
+            """;
+
+    @Query(value = VISIBLE_TWO_PHASE_CTE + " select post_id from all_hits order by match_tier desc, created_at desc, post_id desc",
+            countQuery = VISIBLE_TWO_PHASE_CTE + " select count(*) from all_hits", nativeQuery = true)
     Page<Long> searchVisibleIds(@Param("keyword") String keyword, @Param("categoryId") Long categoryId,
             @Param("postType") String postType, @Param("location") String location,
             @Param("fromTime") OffsetDateTime fromTime, @Param("untilTime") OffsetDateTime untilTime,

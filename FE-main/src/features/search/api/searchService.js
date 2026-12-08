@@ -2,6 +2,7 @@
 // Data layer — swap Promise.resolve() with fetch('/api/search') when backend is ready
 
 import { TOP_MATCHES_MOCK, MORE_RESULTS_MOCK } from '@/data/mockData';
+import { fuzzyMatches } from '@/utils/fuzzySearch';
 
 /**
  * Search items by query and optional category
@@ -14,12 +15,9 @@ export async function searchItems(query, category = 'all') {
   // const params = new URLSearchParams({ q: query, cat: category });
   // return await fetch(`/api/search?${params}`).then(r => r.json());
 
-  const keyword = query.toLowerCase().trim();
+  const keyword = (query || '').trim();
   const filterItem = (item) => {
-    const matchesQ = !keyword ||
-      item.title?.toLowerCase().includes(keyword) ||
-      item.category?.toLowerCase().includes(keyword) ||
-      item.location?.toLowerCase().includes(keyword);
+    const matchesQ = !keyword || fuzzyMatches([item.title, item.category, item.location], keyword);
     const matchesCat = category === 'all' || item.category === category;
     return matchesQ && matchesCat;
   };

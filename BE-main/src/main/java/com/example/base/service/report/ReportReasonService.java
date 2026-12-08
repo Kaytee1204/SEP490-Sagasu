@@ -115,10 +115,8 @@ public class ReportReasonService {
         }
 
         if (keyword != null && !keyword.isBlank()) {
-            String like = "%" + keyword.trim().toLowerCase(Locale.ROOT) + "%";
-            sql.append(" and (lower(r.code) like ? or lower(r.label) like ?)");
-            params.add(like);
-            params.add(like);
+            sql.append(" and sagasu_fuzzy_match(concat_ws(' ', r.code, r.label), ?) > 0");
+            params.add(keyword.trim());
         }
 
         sql.append("""

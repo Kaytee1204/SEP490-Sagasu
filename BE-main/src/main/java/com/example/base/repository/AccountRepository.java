@@ -47,8 +47,7 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
               AND (:status IS NULL OR a.status = :status)
               AND (
                    :keyword IS NULL OR :keyword = ''
-                   OR LOWER(a.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                   OR LOWER(COALESCE(a.fullName, '')) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR cast(function('sagasu_fuzzy_match', concat(coalesce(a.fullName, ''), ' ', coalesce(a.email, '')), :keyword) as integer) > 0
                    OR REPLACE(COALESCE(a.phone, ''), ' ', '') LIKE CONCAT('%', :phoneKeyword, '%')
                    OR (:altPhoneKeyword IS NOT NULL AND :altPhoneKeyword <> '' AND REPLACE(COALESCE(a.phone, ''), ' ', '') LIKE CONCAT('%', :altPhoneKeyword, '%'))
               )

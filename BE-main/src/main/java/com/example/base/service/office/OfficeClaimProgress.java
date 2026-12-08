@@ -57,11 +57,11 @@ public class OfficeClaimProgress {
              from (%s) x where (?='ALL' or status=?) and (?='ALL' or stage=?) and (?=0 or claimant_id=?)
                and (?=0 or post_id=?) and (?='ALL' or submission_channel=?)
                and (cast(? as timestamptz) is null or created_at>=?)
-               and (title ilike ? or coalesce(claimant_name,'') ilike ? or cast(claim_id as text)=?)
+               and (?='' or sagasu_fuzzy_match(concat_ws(' ', title, claimant_name), ?) > 0 or cast(claim_id as text)=?)
             """.formatted(BASE);
-        long actor=claimantId==null?0:claimantId;String keyword="%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%";
+        long actor=claimantId==null?0:claimantId;String cleanQ=q==null?"":q.strip();
         long selected=postId==null?0:postId;
-        Object[] args={status,status,stage,stage,actor,actor,selected,selected,channel,channel,since,since,keyword,keyword,q.replaceFirst("^#","")};
+        Object[] args={status,status,stage,stage,actor,actor,selected,selected,channel,channel,since,since,cleanQ,cleanQ,cleanQ.replaceFirst("^#","")};
         long count=Objects.requireNonNull(jdbc.queryForObject("select count(*)"+filter,Long.class,args));
         List<Object> paged=new ArrayList<>(Arrays.asList(args));paged.add((page-1)*12L);
         String order=oldest?"asc":"desc";
@@ -75,12 +75,12 @@ public class OfficeClaimProgress {
     public record GroupPage(PageData<Group> page,Map<String,Long> counts) {}
     public GroupPage groups(int page,String status,String stage,String q,String channel,OffsetDateTime since,boolean oldest) {
         if (page<1 || !STAGES.contains(stage)) throw bad("Bộ lọc tiến trình không hợp lệ.");
-        String keyword="%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%";
+        String cleanQ=q==null?"":q.strip();
         String grouped="""
             with scoped as (
               select x.*, ((?='ALL' or stage=?) and (?='ALL' or submission_channel=?)
                 and (cast(? as timestamptz) is null or created_at>=?)
-                and (title ilike ? or coalesce(claimant_name,'') ilike ? or cast(claim_id as text)=?)) as matches
+                and (?='' or sagasu_fuzzy_match(concat_ws(' ', title, claimant_name), ?) > 0 or cast(claim_id as text)=?)) as matches
               from (%s) x
             ), grouped as (
               select post_id,title,count(*) as claims,count(distinct coalesce(claimant_id,-claim_id)) as people,
@@ -93,7 +93,7 @@ public class OfficeClaimProgress {
               from scoped group by post_id,title having bool_or(matches)
             )
             """.formatted(BASE);
-        Object[] args={stage,stage,channel,channel,since,since,keyword,keyword,q.replaceFirst("^#","")};
+        Object[] args={stage,stage,channel,channel,since,since,cleanQ,cleanQ,cleanQ.replaceFirst("^#","")};
         Map<String,Long> counts=new HashMap<>();
         jdbc.query(grouped+"""
             select value,count(*) from grouped cross join lateral unnest(array_append(matching_statuses,'ALL')) value

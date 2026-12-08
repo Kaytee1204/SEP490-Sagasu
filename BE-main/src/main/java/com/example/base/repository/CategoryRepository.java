@@ -15,7 +15,8 @@ public interface CategoryRepository extends JpaRepository<Category, Long> {
     @Query("""
         SELECT c FROM Category c
         WHERE (:active IS NULL OR c.active = :active)
-          AND LOCATE(LOWER(:keyword), LOWER(c.name)) > 0
+          AND (:keyword IS NULL OR :keyword = ''
+               OR cast(function('sagasu_fuzzy_match', c.name, :keyword) as integer) > 0)
         """)
     Page<Category> search(@Param("keyword") String keyword, @Param("active") Boolean active, Pageable pageable);
 

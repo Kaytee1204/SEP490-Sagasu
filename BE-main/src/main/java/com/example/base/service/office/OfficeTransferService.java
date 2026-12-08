@@ -53,8 +53,7 @@ public class OfficeTransferService {
     public List<CounterPerson> counterPeople(String query,CustomUserDetails user) {
         Account actor=access.require(user,APPROVER);
         String q=Objects.toString(query,"").strip();if(q.length()<2)return List.of();
-        String pattern="%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%";
-        return jdbc.query("select a.id,a.full_name,a.email from accounts a where a.id<>? and (a.full_name ilike ? or a.email ilike ?) and exists(select 1 from post p where p.account_id=a.id and "+ELIGIBLE+") order by a.full_name,a.id limit 20",(rs,n)->new CounterPerson(rs.getLong(1),rs.getString(2),rs.getString(3)),actor.getId(),pattern,pattern);
+        return jdbc.query("select a.id,a.full_name,a.email from accounts a where a.id<>? and sagasu_fuzzy_match(concat_ws(' ', a.full_name, a.email), ?) > 0 and exists(select 1 from post p where p.account_id=a.id and "+ELIGIBLE+") order by sagasu_fuzzy_match(concat_ws(' ', a.full_name, a.email), ?) desc, a.full_name, a.id limit 20",(rs,n)->new CounterPerson(rs.getLong(1),rs.getString(2),rs.getString(3)),actor.getId(),q,q);
     }
 
     @Transactional(readOnly=true)
@@ -145,11 +144,11 @@ public class OfficeTransferService {
         String filter=" from office_transfer t join post p on p.post_id=t.post_id where "
                 +"(?='ALL' or t.status=? or (t.status='PENDING' and ? in ('UNSCHEDULED','SCHEDULED') and "
                 +"(?='SCHEDULED')=exists(select 1 from office_intake_appointment a where a.transfer_id=t.transfer_id and a.status='SCHEDULED')))"
-                +" and (?=false or t.requested_by=?) and p.title ilike ?";
-        String search="%"+Objects.toString(q,"").strip()+"%";
-        Long count=jdbc.queryForObject("select count(*)"+filter,Long.class,status,status,status,status,mine,actor.getId(),search);
+                +" and (?=false or t.requested_by=?) and (?='' or sagasu_fuzzy_match(p.title, ?) > 0)";
+        String search=Objects.toString(q,"").strip();
+        Long count=jdbc.queryForObject("select count(*)"+filter,Long.class,status,status,status,status,mine,actor.getId(),search,search);
         List<Long> ids=jdbc.query("select t.transfer_id"+filter+" order by t.requested_at desc,t.transfer_id desc limit 12 offset ?",
-                (rs,n)->rs.getLong(1),status,status,status,status,mine,actor.getId(),search,(page-1)*12L);
+                (rs,n)->rs.getLong(1),status,status,status,status,mine,actor.getId(),search,search,(page-1)*12L);
         return new PageData<>(ids.stream().map(id -> view(id,false,false)).toList(),page,count==null?0:count,Math.max(1,(int)Math.ceil((count==null?0:count)/12.0)));
     }
 

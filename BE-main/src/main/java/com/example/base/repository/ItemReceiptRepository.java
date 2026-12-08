@@ -55,8 +55,9 @@ public interface ItemReceiptRepository extends JpaRepository<ItemReceipt, Long>,
         where r.status = 'IN_STORAGE' and r.reviewStatus = 'ACCEPTED' and r.receivedAt is not null
           and p.postType = 'FOUND' and p.custodyMode = 'OFFICE' and p.status = 'OPEN'
           and p.moderationStatus = 'VISIBLE' and p.deletedAt is null
-          and (locate(:keyword, lower(p.title)) > 0 or locate(:keyword, lower(r.title)) > 0
-               or locate(:keyword, lower(r.receiptCode)) > 0)
+          and (:keyword = '' or cast(function('sagasu_fuzzy_match',
+               concat(coalesce(p.title, ''), ' ', coalesce(r.title, ''), ' ', coalesce(r.receiptCode, '')),
+               :keyword) as integer) > 0)
         order by r.receivedAt desc, r.id desc
         """)
     List<CounterItemMatch> searchCounterClaimItems(@Param("keyword") String keyword, Pageable pageable);
@@ -64,8 +65,9 @@ public interface ItemReceiptRepository extends JpaRepository<ItemReceipt, Long>,
     @Query("""
         select r.id from ItemReceipt r
         where r.recordedBy.id = :owner and (:filter = 'ALL' or r.status = :filter)
-        and (locate(lower(:keyword), lower(r.title)) > 0 or locate(lower(:keyword), lower(r.receiptCode)) > 0
-             or locate(lower(:keyword), lower(r.foundLocation)) > 0)
+        and (:keyword = '' or cast(function('sagasu_fuzzy_match',
+             concat(coalesce(r.title, ''), ' ', coalesce(r.receiptCode, ''), ' ', coalesce(r.foundLocation, '')),
+             :keyword) as integer) > 0)
         order by r.recordedAt desc, r.id desc
         """)
     Page<Long> findIntakeIds(@Param("owner") long owner, @Param("keyword") String keyword, @Param("filter") String filter, Pageable pageable);

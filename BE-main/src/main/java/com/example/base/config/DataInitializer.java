@@ -111,7 +111,8 @@ public class DataInitializer {
             "db/migrations/46_close_p2p_appeals_on_office_intake.sql",
             "db/migrations/47_p2p_auto_complete_receipt.sql",
             "db/migrations/48_receipt_original_images.sql",
-            "db/migrations/49_office_transfer_post_original_images.sql"
+            "db/migrations/49_office_transfer_post_original_images.sql",
+            "db/migrations/50_fuzzy_text_search.sql"
     );
 
     @Bean

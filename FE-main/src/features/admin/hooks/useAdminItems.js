@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { fuzzyMatches } from '@/utils/fuzzySearch';
 import { INITIAL_ITEMS } from '../pages/mockData';
 
 export function useAdminItems() {
@@ -46,16 +47,17 @@ export function useAdminItems() {
 
   const filteredItems = useMemo(() => {
     return items.filter(item => {
-      const query = searchQuery.toLowerCase().trim();
-      const matchesSearch = !query ||
-        item.title.toLowerCase().includes(query) ||
-        item.id.toLowerCase().includes(query) ||
-        item.location.toLowerCase().includes(query) ||
-        (item.reporter && item.reporter.toLowerCase().includes(query)) ||
-        (item.reporterPhone && item.reporterPhone.includes(query));
+      const query = searchQuery.trim();
+      const matchesSearch = !query || fuzzyMatches([
+        item.title,
+        item.id,
+        item.location,
+        item.reporter,
+        item.reporterPhone,
+      ], query);
 
       const matchesType = filterType === 'all' || item.type === filterType;
-      const matchesLocation = filterLocation === 'all' || item.location.toLowerCase().includes(filterLocation.toLowerCase());
+      const matchesLocation = filterLocation === 'all' || fuzzyMatches(item.location, filterLocation);
       const matchesStatus = filterStatus === 'all' || item.status === filterStatus;
 
       return matchesSearch && matchesType && matchesLocation && matchesStatus;

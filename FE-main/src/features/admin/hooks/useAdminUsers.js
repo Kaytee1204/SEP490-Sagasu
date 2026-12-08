@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { fuzzyMatches } from '@/utils/fuzzySearch';
 import { USERS_LIST } from '../pages/mockData';
 
 export function useAdminUsers() {
@@ -74,9 +75,7 @@ export function useAdminUsers() {
 
   const filteredUsers = useMemo(() => {
     return users.filter(u => {
-      const matchesSearch = u.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        u.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        u.id.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchesSearch = fuzzyMatches([u.name, u.email, u.id], searchQuery);
 
       const matchesStatus = statusFilter === 'all' ||
         (statusFilter === 'active' && u.status === 'Hoạt động') ||

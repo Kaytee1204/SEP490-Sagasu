@@ -169,11 +169,8 @@ public class AdminGovernanceService {
         }
 
         if (keyword != null && !keyword.isBlank()) {
-            String like = "%" + keyword.trim().toLowerCase(Locale.ROOT) + "%";
-            where.append(" and (lower(u.actor_name) like ? or lower(u.actor_email) like ? or lower(u.event_type) like ? or lower(u.summary) like ? or lower(u.details) like ? or lower(u.ip_address) like ?)");
-            for (int i = 0; i < 6; i++) {
-                params.add(like);
-            }
+            where.append(" and sagasu_fuzzy_match(concat_ws(' ', u.actor_name, u.actor_email, u.event_type, u.summary, u.details, u.ip_address), ?) > 0");
+            params.add(keyword.trim());
         }
 
         if (fromDate != null && !fromDate.isBlank()) {
