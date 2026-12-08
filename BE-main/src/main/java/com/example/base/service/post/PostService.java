@@ -17,25 +17,23 @@ import com.example.base.repository.PostRepository;
 import com.example.base.repository.ItemReceiptRepository;
 import com.example.base.repository.ClaimRepository;
 import com.example.base.storage.ImageStorage;
+import com.example.base.util.FuzzyTextMatcher;
+import com.example.base.util.FuzzyTextMatcher.SuggestionProfile;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.text.Normalizer;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
@@ -50,8 +48,6 @@ public class PostService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ImageStorage imageStorage;
 
-    private static final Pattern DIACRITICS = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
-    private static final Pattern NON_UNICODE_ALNUM = Pattern.compile("[^\\p{L}\\p{N}\\s]+");
     private static final Set<String> UNICODE_STOP_WORDS = Set.of(
             "mất", "rơi", "nhặt", "được", "tìm", "đồ", "vật", "ở", "tại", "gần", "khu", "vực",
             "của", "một", "chiếc", "cái", "bị", "có", "và", "với", "trong", "trên", "dưới",
@@ -166,7 +162,7 @@ public class PostService {
         Long sourceAccountId = source.getAccount() != null ? source.getAccount().getId() : null;
 
         List<Long> candidateIds = posts.findAllCandidateIdsForCrossMatching(
-                "FOUND", postId, sourceAuthorId, PageRequest.of(0, 300)
+                "FOUND", postId, sourceAuthorId, PageRequest.of(0, 1500)
         );
         if (candidateIds.isEmpty()) {
             return List.of();
@@ -178,9 +174,9 @@ public class PostService {
         }
 
         Long sourceCatId = source.getCategory() != null ? source.getCategory().getCategoryId() : null;
-        TextProfile srcTitle = buildTextProfile(source.getTitle());
-        TextProfile srcContent = buildTextProfile(joinText(source.getTitle(), source.getDescription()));
-        TextProfile srcLocation = buildTextProfile(source.getLocationText());
+        SuggestionProfile srcTitle = buildTextProfile(source.getTitle());
+        SuggestionProfile srcContent = buildTextProfile(joinText(source.getTitle(), source.getDescription()));
+        SuggestionProfile srcLocation = buildTextProfile(source.getLocationText());
         OffsetDateTime sourceEventAt = source.getEventAt();
         OffsetDateTime sourceCreatedAt = source.getCreatedAt();
 
@@ -202,11 +198,11 @@ public class PostService {
                 reasons.add("Cùng danh mục");
             }
 
-            // 2. Nội dung Unicode (Tiêu đề + Mô tả) - tối đa 40 điểm, giảm phụ thuộc riêng vào tiêu đề
-            TextProfile candTitle = buildTextProfile(cand.getTitle());
-            TextProfile candContent = buildTextProfile(joinText(cand.getTitle(), cand.getDescription()));
-            int titleScore = computeUnicodeTextScore(srcTitle, candTitle, 28);
-            int fullContentScore = computeUnicodeTextScore(srcContent, candContent, 36);
+            // 2. Nội dung gần đúng (Tiêu đề + Mô tả: bỏ khoảng trắng, không dấu, chuỗi con, không phụ thuộc thứ tự, lỗi chính tả & đảo ký tự)
+            SuggestionProfile candTitle = buildTextProfile(cand.getTitle());
+            SuggestionProfile candContent = buildTextProfile(joinText(cand.getTitle(), cand.getDescription()));
+            int titleScore = FuzzyTextMatcher.scoreSuggestionOverlap(srcTitle, candTitle, 28);
+            int fullContentScore = FuzzyTextMatcher.scoreSuggestionOverlap(srcContent, candContent, 36);
             int contentScore = Math.min(40, Math.max(titleScore, fullContentScore + (titleScore >= 12 ? 6 : 0)));
             if (contentScore >= 8) {
                 score += contentScore;
@@ -214,8 +210,8 @@ public class PostService {
             }
 
             // 3. Địa điểm / khu vực (locationText) - tối đa 15 điểm
-            TextProfile candLocation = buildTextProfile(cand.getLocationText());
-            int locationScore = computeUnicodeTextScore(srcLocation, candLocation, 15);
+            SuggestionProfile candLocation = buildTextProfile(cand.getLocationText());
+            int locationScore = FuzzyTextMatcher.scoreSuggestionOverlap(srcLocation, candLocation, 15);
             if (locationScore >= 7) {
                 score += locationScore;
                 reasons.add("Gần khu vực");
@@ -245,10 +241,12 @@ public class PostService {
             }
             score += timeScore;
 
-            // Điều kiện liên quan: cùng danh mục kèm ít nhất 1 tín hiệu phụ, HOẶC nội dung khớp rõ ràng
-            boolean relevant = (sameCategory && (contentScore >= 8 || locationScore >= 7 || timeScore >= 8))
-                    || contentScore >= 18;
-            if (!relevant || score < 35) {
+            // Điều kiện liên quan:
+            // - Khác danh mục: chỉ cần nội dung (tiêu đề/mô tả) khớp rõ ràng (>= 18 điểm) là giữ lại, không bị loại oan vì thiếu 30 điểm danh mục
+            // - Cùng danh mục: cần có ít nhất 1 tín hiệu phụ (nội dung / khu vực / thời gian) và tổng điểm >= 35
+            boolean strongContentMatch = contentScore >= 18;
+            boolean sameCategoryMatch = sameCategory && (contentScore >= 8 || locationScore >= 7 || timeScore >= 8) && score >= 35;
+            if (!strongContentMatch && !sameCategoryMatch) {
                 continue;
             }
 
@@ -284,15 +282,8 @@ public class PostService {
                 .thenComparing(TextSuggestionDto::newer, Comparator.reverseOrder())
                 .thenComparing(TextSuggestionDto::createdAt, Comparator.nullsLast(Comparator.reverseOrder())));
 
-        return suggestions.size() > 8 ? suggestions.subList(0, 8) : suggestions;
+        return suggestions.size() > 12 ? suggestions.subList(0, 12) : suggestions;
     }
-
-    private record TextProfile(
-            String unicodeText,
-            String foldedText,
-            Set<String> unicodeTokens,
-            Set<String> foldedTokens
-    ) {}
 
     private static String joinText(String first, String second) {
         if (first == null || first.isBlank()) return second == null ? "" : second;
@@ -300,100 +291,7 @@ public class PostService {
         return first + " " + second;
     }
 
-    private static String normalizeUnicode(String input) {
-        if (input == null || input.isBlank()) return "";
-        String nfc = Normalizer.normalize(input.toLowerCase(Locale.ROOT), Normalizer.Form.NFC);
-        return NON_UNICODE_ALNUM.matcher(nfc).replaceAll(" ").replaceAll("\\s+", " ").trim();
-    }
-
-    private static String foldDiacritics(String unicodeNormalized) {
-        if (unicodeNormalized == null || unicodeNormalized.isBlank()) return "";
-        String replaced = unicodeNormalized.replace('đ', 'd');
-        String decomposed = Normalizer.normalize(replaced, Normalizer.Form.NFD);
-        return DIACRITICS.matcher(decomposed).replaceAll("").replaceAll("\\s+", " ").trim();
-    }
-
-    private static boolean isSingleCjkOrIdeograph(String token) {
-        if (token.codePointCount(0, token.length()) != 1) return false;
-        int cp = token.codePointAt(0);
-        Character.UnicodeScript script = Character.UnicodeScript.of(cp);
-        return script == Character.UnicodeScript.HAN
-                || script == Character.UnicodeScript.HIRAGANA
-                || script == Character.UnicodeScript.KATAKANA
-                || script == Character.UnicodeScript.HANGUL;
-    }
-
-    private static TextProfile buildTextProfile(String raw) {
-        String unicodeText = normalizeUnicode(raw);
-        if (unicodeText.isEmpty()) {
-            return new TextProfile("", "", Set.of(), Set.of());
-        }
-        String foldedText = foldDiacritics(unicodeText);
-        Set<String> unicodeTokens = new LinkedHashSet<>();
-        Set<String> foldedTokens = new LinkedHashSet<>();
-
-        for (String tok : unicodeText.split("\\s+")) {
-            if (tok.isEmpty()) continue;
-            String folded = foldDiacritics(tok);
-            boolean hasAccent = !tok.equals(folded);
-            if (UNICODE_STOP_WORDS.contains(tok)) continue;
-            if (!hasAccent && ASCII_STOP_WORDS.contains(folded)) continue;
-            if (tok.length() >= 2 || hasAccent || isSingleCjkOrIdeograph(tok)) {
-                unicodeTokens.add(tok);
-                if (!folded.isEmpty()) {
-                    foldedTokens.add(folded);
-                }
-            }
-        }
-        return new TextProfile(unicodeText, foldedText, unicodeTokens, foldedTokens);
-    }
-
-    private static int computeUnicodeTextScore(TextProfile src, TextProfile cand, int maxPoints) {
-        if (src.unicodeText().isEmpty() || cand.unicodeText().isEmpty() || maxPoints <= 0) {
-            return 0;
-        }
-        if (src.unicodeText().equals(cand.unicodeText())) {
-            return maxPoints;
-        }
-        if (!src.foldedText().isEmpty() && src.foldedText().equals(cand.foldedText())) {
-            return (int) Math.round(maxPoints * 0.82);
-        }
-
-        double weightedHits = 0.0;
-        for (String tok : src.unicodeTokens()) {
-            if (cand.unicodeTokens().contains(tok) || (tok.length() >= 4 && cand.unicodeText().contains(tok))) {
-                // Khớp chính xác Unicode (giữ đúng dấu tiếng Việt hoặc ký tự ngoại ngữ)
-                weightedHits += 1.0;
-            } else {
-                // Fallback không dấu: chỉ áp dụng khi một trong hai bên gõ không dấu (tránh đánh đồng "ví" với "vỉ")
-                String folded = foldDiacritics(tok);
-                boolean srcUnaccented = tok.equals(folded);
-                boolean candHasUnaccentedSame = cand.unicodeTokens().contains(folded);
-                if (!folded.isEmpty() && (srcUnaccented || candHasUnaccentedSame || folded.length() >= 4)
-                        && cand.foldedTokens().contains(folded)) {
-                    weightedHits += srcUnaccented || candHasUnaccentedSame ? 0.68 : 0.45;
-                }
-            }
-        }
-
-        if (weightedHits <= 0.0) {
-            return 0;
-        }
-
-        int srcSize = Math.max(1, src.unicodeTokens().size());
-        int candSize = Math.max(1, cand.unicodeTokens().size());
-        int minSize = Math.max(1, Math.min(srcSize, candSize));
-        double unionSize = Math.max(1.0, srcSize + candSize - weightedHits);
-
-        double overlap = Math.min(1.0, weightedHits / minSize);
-        double jaccard = Math.min(1.0, weightedHits / unionSize);
-        double combined = 0.68 * overlap + 0.32 * jaccard;
-
-        int score = (int) Math.round(combined * maxPoints);
-        if (src.unicodeText().length() >= 4
-                && (cand.unicodeText().contains(src.unicodeText()) || src.unicodeText().contains(cand.unicodeText()))) {
-            score = Math.max(score, (int) Math.round(maxPoints * 0.8));
-        }
-        return Math.min(maxPoints, Math.max(weightedHits >= 1.0 ? Math.min(10, maxPoints / 2) : 4, score));
+    private static SuggestionProfile buildTextProfile(String raw) {
+        return FuzzyTextMatcher.buildSuggestionProfile(raw, UNICODE_STOP_WORDS, ASCII_STOP_WORDS);
     }
 }
