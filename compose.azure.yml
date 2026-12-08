@@ -1,0 +1,87 @@
+name: sagasu-azure
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sagasu
+      POSTGRES_USER: sagasu
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env.azure}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sagasu -d sagasu"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  ai-service:
+    build: ./AI-service
+    restart: unless-stopped
+    volumes:
+      - ai-weights:/app/weights
+      - ai-models:/models/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; h=json.load(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)); raise SystemExit(not (h['yoloReady'] and h['clipReady']))"]
+      interval: 20s
+      timeout: 8s
+      start_period: 8m
+      retries: 6
+
+  backend:
+    build: ./BE-main
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+    environment:
+      SPRING_PROFILES_ACTIVE: staging,azure
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/sagasu
+      SPRING_DATASOURCE_USERNAME: sagasu
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env.azure}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.azure}
+      MAIL_USERNAME: ${MAIL_USERNAME:?Set MAIL_USERNAME in .env.azure}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:?Set MAIL_PASSWORD in .env.azure}
+      R2_ENABLED: "true"
+      R2_ENDPOINT: ${R2_ENDPOINT:?Set R2_ENDPOINT in .env.azure}
+      R2_BUCKET: ${R2_BUCKET:?Set R2_BUCKET in .env.azure}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:?Set R2_ACCESS_KEY_ID in .env.azure}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:?Set R2_SECRET_ACCESS_KEY in .env.azure}
+      SAGASU_PUBLIC_URL: ${SAGASU_PUBLIC_URL:?Set SAGASU_PUBLIC_URL in .env.azure}
+      SAGASU_ADMIN_EMAIL: ${SAGASU_ADMIN_EMAIL:-}
+      SAGASU_ADMIN_PASSWORD: ${SAGASU_ADMIN_PASSWORD:-}
+      SAGASU_DATASET_OWNER_EMAIL: ${SAGASU_DATASET_OWNER_EMAIL:-}
+
+  frontend:
+    build:
+      context: ./FE-main
+      args:
+        VITE_API_URL: /api
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - frontend
+      - backend
+    environment:
+      SAGASU_PUBLIC_URL: ${SAGASU_PUBLIC_URL:?Set SAGASU_PUBLIC_URL in .env.azure}
+      SAGASU_REDIRECT_HOSTS: ${SAGASU_REDIRECT_HOSTS:-http://redirect.invalid}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/azure/Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls-data:/data
+      - tls-config:/config
+
+volumes:
+  postgres-data:
+  ai-weights:
+  ai-models:
+  tls-data:
+  tls-config:

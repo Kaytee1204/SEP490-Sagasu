@@ -57,6 +57,40 @@ jobs:
           VITE_API_URL: ${{ vars.STAGING_API_URL || 'http://localhost:8080/api' }}
         run: npm run build:staging
 
+  deploy-azure-vm:
+    name: Deploy main to Azure VM
+    needs: [backend-build, frontend-build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: azure-vm-deploy
+      cancel-in-progress: false
+    env:
+      VM_HOST: ${{ secrets.AZURE_VM_HOST }}
+      VM_USER: ${{ secrets.AZURE_VM_USER }}
+      VM_SSH_KEY: ${{ secrets.AZURE_VM_SSH_KEY }}
+    steps:
+      - name: Deploy over SSH
+        run: |
+          if [ -z "$VM_HOST" ] || [ -z "$VM_USER" ] || [ -z "$VM_SSH_KEY" ]; then
+            echo "AZURE_VM_HOST / AZURE_VM_USER / AZURE_VM_SSH_KEY are not configured, skipping."
+            exit 0
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$VM_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 "$VM_USER@$VM_HOST" 'bash -se' <<'EOF'
+          set -euo pipefail
+          cd ~/SEP490-Sagasu
+          git fetch --prune origin
+          git checkout main
+          git reset --hard origin/main
+          docker compose --env-file .env.azure -f compose.azure.yml up -d --build --remove-orphans
+          docker image prune -f
+          docker compose --env-file .env.azure -f compose.azure.yml ps
+          EOF
+
   trigger-cloud-deploy:
     name: Trigger Staging Cloud Deploy Hooks
     needs: [backend-build, frontend-build]

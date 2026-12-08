@@ -227,9 +227,12 @@ WHERE table_schema = current_schema()
   AND table_name IN ('storage_location', 'item_receipt', 'item_receipt_image')
 ORDER BY table_name, ordinal_position;
 
-INSERT INTO storage_location (code, name)
-VALUES
+INSERT INTO storage_location (code, name, is_active, capacity)
+SELECT defaults.code, defaults.name, true, 100
+FROM (VALUES
     ('LF-ALPHA', 'Văn Phòng Lost&Found Toà Alpha'),
     ('LF-BETA',  'Văn Phòng Lost&Found Toà Beta'),
     ('LF-DELTA', 'Văn Phòng Lost&Found Toà Delta')
-ON CONFLICT (code) DO NOTHING;
+) AS defaults(code, name)
+WHERE NOT EXISTS (SELECT 1 FROM storage_location existing WHERE lower(existing.code) = lower(defaults.code))
+ON CONFLICT DO NOTHING;

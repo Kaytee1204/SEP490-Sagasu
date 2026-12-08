@@ -38,6 +38,9 @@ import java.util.UUID;
 @Service
 public class AuthService {
 
+    @Value("${app.auth.test-login-enabled:true}")
+    private boolean testLoginEnabled = true;
+
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
@@ -82,7 +85,7 @@ public class AuthService {
                 || "user@gmail.com".equalsIgnoreCase(normalizedEmail)
                 || "user@fpt.edu.vn".equalsIgnoreCase(normalizedEmail);
 
-        if (isUserBypass && "123".equals(request.getPassword())) {
+        if (testLoginEnabled && isUserBypass && "123".equals(request.getPassword())) {
             Account userAcc = accountRepository.findByEmailIgnoreCase("user")
                     .or(() -> accountRepository.findByRole(AccountRole.USER).stream().findFirst())
                     .orElseGet(() -> {
