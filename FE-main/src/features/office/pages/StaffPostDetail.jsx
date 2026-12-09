@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, SearchCheck } from "lucide-react";
 import ImagePreviewGallery from "@/components/common/ImagePreviewGallery";
+import SmartMatchModal from "@/features/items/components/detail/SmartMatchModal";
+import TextSuggestionsPanel from "@/features/items/components/detail/TextSuggestionsPanel";
 import { officeApi } from "../api/officeApi";
 import { date } from "../officeUtils";
 import useLoad from "../hooks/useLoad";
@@ -18,10 +20,18 @@ export default function StaffPostDetail() {
   const { id } = useParams();
   const state = useLoad(() => officeApi.post(id), id);
   const [dialog, setDialog] = useState(false);
+  const [showSmartMatch, setShowSmartMatch] = useState(false);
   const [message, setMessage] = useState("");
   const [showOriginal, setShowOriginal] = useState(false);
   const post = state.data;
   const hasOriginals = Boolean(post?.originalImages?.some(Boolean));
+  const smartMatchPost = post
+    ? {
+        ...post,
+        categoryName: post.category,
+        locationText: post.location,
+      }
+    : null;
   return (
     <div className="office-page">
       <Link className="of-back" to="/admin/items">
@@ -35,6 +45,16 @@ export default function StaffPostDetail() {
               title={post.title}
               description={`${post.category} · ${date(post.createdAt)}`}
             >
+              {post.postType === "LOST" && (
+                <button
+                  type="button"
+                  className="of-button of-primary"
+                  onClick={() => setShowSmartMatch(true)}
+                >
+                  <SearchCheck size={17} />
+                  Tìm đồ vật trùng khớp (AI)
+                </button>
+              )}
               {["VISIBLE", "HIDDEN"].includes(post.moderationStatus) && (
                 <button
                   className={`of-button ${post.moderationStatus === "HIDDEN" ? "of-primary" : "of-danger"}`}
@@ -124,6 +144,18 @@ export default function StaffPostDetail() {
                 )}
               </aside>
             </div>
+            {smartMatchPost && post.postType === "LOST" && post.status === "OPEN" && (
+              <div style={{ marginTop: 20 }}>
+                <TextSuggestionsPanel post={smartMatchPost} />
+              </div>
+            )}
+            {smartMatchPost && post.postType === "LOST" && (
+              <SmartMatchModal
+                isOpen={showSmartMatch}
+                onClose={() => setShowSmartMatch(false)}
+                post={smartMatchPost}
+              />
+            )}
             {dialog && (
               <ModerationDialog
                 post={post}

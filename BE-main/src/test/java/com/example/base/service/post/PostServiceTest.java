@@ -578,6 +578,42 @@ class PostServiceTest {
         }
     }
 
+    @Test
+    void smartMatchService_allowsManagerAndAdminToMatchAnotherUsersLostPostEvenWhenHidden() {
+        var storage = mock(com.example.base.storage.ImageStorage.class);
+        SmartMatchService smartMatch = new SmartMatchService(posts, storage, null);
+        ReflectionTestUtils.setField(smartMatch, "aiServiceUrl", "http://127.0.0.1:1"); // force Java fallback
+
+        Account lostUser = account(5L);
+        Account finderUser = account(9L);
+        Category walletCat = category(3L, "Ví / Bóp");
+
+        Post hiddenLost = Post.lost(lostUser, walletCat, "Mất ví da Pedro màu đen",
+                "Ví da nam màu đen rơi ở thư viện", "Thư viện tầng 2", OffsetDateTime.now().minusHours(4));
+        ReflectionTestUtils.setField(hiddenLost, "id", 701L);
+        ReflectionTestUtils.setField(hiddenLost, "moderationStatus", "HIDDEN");
+
+        Post foundCand = Post.found(finderUser, walletCat, "Nhặt được ví da Pedro màu đen",
+                "Ví da nam màu đen nhặt ở thư viện", "Thư viện tầng 2", OffsetDateTime.now().minusHours(2), "P2P", null);
+        ReflectionTestUtils.setField(foundCand, "id", 702L);
+
+        when(posts.findVisibleDetail(701L)).thenReturn(Optional.empty());
+        when(posts.findOwnDetail(701L, 1L)).thenReturn(Optional.empty());
+        when(posts.findOwnDetail(701L, 2L)).thenReturn(Optional.empty());
+        when(posts.findById(701L)).thenReturn(Optional.of(hiddenLost));
+        when(posts.findAllCandidateIdsForCrossMatching(eq("FOUND"), eq(701L), eq(5L), any()))
+                .thenReturn(List.of(702L));
+        when(posts.findVisibleByIds(List.of(702L))).thenReturn(List.of(foundCand));
+
+        var adminMatches = smartMatch.findSmartMatches(701L, 1L, AccountRole.ADMIN);
+        var managerMatches = smartMatch.findSmartMatches(701L, 2L, AccountRole.MANAGER);
+
+        assertEquals(1, adminMatches.size());
+        assertEquals(702L, adminMatches.getFirst().getId());
+        assertEquals(1, managerMatches.size());
+        assertEquals(702L, managerMatches.getFirst().getId());
+    }
+
     private static Account account(Long id) {
         Account a = new Account();
         a.setId(id);

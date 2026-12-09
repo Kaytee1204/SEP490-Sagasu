@@ -136,9 +136,16 @@ public class PostService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<TextSuggestionDto> findTextSuggestions(long postId, Long viewerId, AccountRole viewerRole) {
         PostAccessPolicy.requireValidPostId(postId);
+        boolean isStaffOrAdmin = viewerRole == AccountRole.ADMIN
+                || viewerRole == AccountRole.MANAGER
+                || viewerRole == AccountRole.APPROVER;
+
         var result = posts.findVisibleDetail(postId);
         if (result.isEmpty() && viewerId != null) {
             result = posts.findOwnDetail(postId, viewerId);
+        }
+        if (result.isEmpty() && isStaffOrAdmin) {
+            result = posts.findById(postId).filter(p -> p.getDeletedAt() == null);
         }
         Post source = result.orElseThrow(() -> new AppException(ErrorCode.POST_NOT_VISIBLE));
 
@@ -146,9 +153,6 @@ public class PostService {
                 (source.getAccount() != null && viewerId.equals(source.getAccount().getId()))
                         || (source.getCreatedBy() != null && viewerId.equals(source.getCreatedBy().getId()))
         );
-        boolean isStaffOrAdmin = viewerRole == AccountRole.ADMIN
-                || viewerRole == AccountRole.MANAGER
-                || viewerRole == AccountRole.APPROVER;
         if (!isOwner && !isStaffOrAdmin) {
             throw new AppException(ErrorCode.FORBIDDEN, "Chỉ chủ bài đăng mới được xem danh sách gợi ý của bài viết này.");
         }

@@ -115,8 +115,8 @@ function PostDetail({ id, onRetry }) {
   const images = (post.images || []).map(image => imageUrl(image.url)).filter(Boolean);
   const originalImages = (post.images || []).map(image => image.originalUrl ? imageUrl(image.originalUrl) : null);
   const redactedFlags = (post.images || []).map(image => Boolean(image.redacted));
-  const canUseSmartMatch = post.postType === 'LOST' && (post.canEditOwnPost || isAdmin || isManager);
   const isOwnPost = post.isOwner || post.canEditOwnPost;
+  const canUseSmartMatch = post.postType === 'LOST' && (isOwnPost || isAdmin || isManager);
   const isFinished = ['RETURNED', 'CLOSED'].includes(post.status);
   // Office integration: personal UI exposes only the owner's P2P review actions.
   const canViewClaims = post.postType === 'FOUND' && isOwnPost && post.custodyMode === 'P2P' && !post.officeReceipt;
@@ -234,8 +234,8 @@ function PostDetail({ id, onRetry }) {
         </section>
       </div>
 
-      {/* Gợi ý bài nhặt được tương tự (không dùng AI) chỉ dành cho chủ bài báo mất đồ */}
-      {isOwnPost && post.postType === 'LOST' && post.status === 'OPEN' && (
+      {/* Gợi ý bài nhặt được tương tự (không dùng AI) cho chủ bài báo mất đồ, Manager và Admin */}
+      {(isOwnPost || isAdmin || isManager) && post.postType === 'LOST' && post.status === 'OPEN' && (
         <TextSuggestionsPanel
           post={post}
           highlight={location.state?.fromCreate === true}
