@@ -91,6 +91,11 @@ export function ClaimActivityTimeline({ activities = [] }) {
 
 function pendingReviewDescription(claim, isClaimant, waitingForAnotherClaim) {
   if (claim.canReview) return 'Đối chiếu các căn cứ bên dưới trước khi chấp thuận người nhận.';
+  if (claim.officeTransferPending) {
+    return isClaimant
+      ? 'Người nhặt đang nhờ văn phòng giữ món đồ. Văn phòng sẽ xét duyệt yêu cầu của bạn sau khi tiếp nhận đồ.'
+      : 'Bạn đang nhờ văn phòng giữ đồ. Văn phòng sẽ xét các yêu cầu nhận đồ sau khi tiếp nhận. Muốn tự xét duyệt, hãy hủy yêu cầu gửi đồ cho văn phòng trước (mục Theo dõi giao đồ cho văn phòng).';
+  }
   if (waitingForAnotherClaim) {
     return isClaimant
       ? 'Một yêu cầu khác đã được chấp thuận. Hồ sơ của bạn sẽ được xem xét tiếp nếu bài đăng mở lại.'

@@ -16,6 +16,11 @@ public interface ClaimRepository extends JpaRepository<Claim, Long>, JpaSpecific
 
     @Query(value="select exists(select 1 from claim c join office_claim_verification v on v.claim_id=c.claim_id where c.post_id=:postId and c.claimant_id=:claimantId and v.result='FAILED')",nativeQuery=true)
     boolean hasFailedOfficeVerification(@Param("postId") long postId,@Param("claimantId") long claimantId);
+
+    // While the finder waits for office intake, the office reviews every claim after receipt; finder decisions would be overridden or would shut claimants out.
+    @Query(value="select exists(select 1 from office_transfer where post_id=:postId and status='PENDING')",nativeQuery=true)
+    boolean hasPendingOfficeTransfer(@Param("postId") long postId);
+
     // DaiHV integration: always called after locking the post, matching P2P lock order.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from Claim c where c.post.id=:postId order by c.id")
@@ -97,14 +102,15 @@ public interface ClaimRepository extends JpaRepository<Claim, Long>, JpaSpecific
     @Query("select c from Claim c where c.claimType='P2P' and c.post.account.id=:finderId and (:status='ALL' or c.status=:status or (:status='HISTORY' and c.status in ('COMPLETED','REJECTED','CANCELLED','CLOSED'))) order by case when c.status='PENDING' then 0 else 1 end, c.createdAt desc, c.id desc")
     Page<Claim> findReceived(@Param("finderId") long finderId, @Param("status") String status, Pageable pageable);
 
-    @Query("""
-        select c.id from Claim c
-        where c.claimType = 'P2P' and c.post.account.id = :finderId and c.status = 'PENDING'
+    @Query(value = """
+        select c.claim_id from claim c join post p on p.post_id = c.post_id
+        where c.claim_type = 'P2P' and p.account_id = :finderId and c.status = 'PENDING'
           and not exists (
-              select approved.id from Claim approved
-              where approved.post.id = c.post.id and approved.claimType = 'P2P' and approved.status = 'APPROVED'
+              select 1 from claim approved
+              where approved.post_id = c.post_id and approved.claim_type = 'P2P' and approved.status = 'APPROVED'
           )
-        """)
+          and not exists (select 1 from office_transfer t where t.post_id = c.post_id and t.status = 'PENDING')
+        """, nativeQuery = true)
     List<Long> findPendingReviewIds(@Param("finderId") long finderId);
 
     @EntityGraph(attributePaths = {"post", "post.account", "claimant"})
