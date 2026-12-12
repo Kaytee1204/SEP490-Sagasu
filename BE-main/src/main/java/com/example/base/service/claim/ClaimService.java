@@ -29,6 +29,7 @@ public class ClaimService {
     private static final Set<String> FILTERS = Set.of("ALL", "HISTORY", "PENDING", "APPROVED", "REJECTED", "CANCELLED", "COMPLETED", "CLOSED");
     private static final Set<String> ACTIVE_STATUSES = Set.of("PENDING", "APPROVED");
     private static final Set<String> RETRYABLE_STATUSES = Set.of("REJECTED", "CANCELLED");
+    private static final String OFFICE_TRANSFER_PENDING = "Bạn đang nhờ văn phòng giữ đồ. Văn phòng sẽ xét các yêu cầu nhận đồ sau khi tiếp nhận. Muốn tự xét duyệt, hãy hủy yêu cầu gửi đồ cho văn phòng trước (mục Theo dõi giao đồ cho văn phòng).";
     private final ClaimRepository claims;
     private final P2pClaimAppealService appeals;
     private final ClaimDailyLimit dailyLimit;
@@ -242,6 +243,8 @@ public class ClaimService {
                         event.getActor() == null ? "Hệ thống" : name(event.getActor()),
                         event.getFromStatus(), event.getToStatus(), event.getReason(), event.getCreatedAt())).toList();
         boolean open = routing.matches(claim, Set.of("OPEN"));
+        boolean officeTransferPending = !claim.isOffice() && "PENDING".equals(claim.getStatus())
+                && claims.hasPendingOfficeTransfer(post.getId());
         String disputeOutcome = claim.isOffice() ? null : claims.findLatestDisputeOutcome(id);
         boolean resubmissionBlocked = claimant && RETRYABLE_STATUSES.contains(claim.getStatus())
                 && claims.hasResubmissionBlock(post.getId(), actor.getId());
@@ -251,7 +254,8 @@ public class ClaimService {
         return new ClaimDetailDto(claim.getId(), post.getId(), post.getTitle(), post.getStatus(),
                 claim.getClaimant().getId(), name(claim.getClaimant()), name(post.getAccount()), claim.getStatus(),
                 claim.getDescription(), claim.getEvidenceNote(), claim.getCreatedAt(), claim.getUpdatedAt(), claim.getVersion(),
-                reviewer && open && "PENDING".equals(claim.getStatus()) && !ClaimRepository.disputeEndsReview(disputeOutcome),
+                reviewer && open && "PENDING".equals(claim.getStatus()) && !ClaimRepository.disputeEndsReview(disputeOutcome)
+                        && !officeTransferPending,
                 claimant && cancellable(claim), retry,
                 resubmissionBlocked, evidence, timeline,
                 claim.getAnswers().stream().map(answer -> new ClaimDetailDto.AnswerDto(answer.getQuestionCode(),
@@ -260,7 +264,7 @@ public class ClaimService {
                 claim.getClaimType(), claim.getReceipt() == null || claim.getReceipt().getStorageLocation() == null
                         ? null : claim.getReceipt().getStorageLocation().getName(), claim.getCloseReason(), claim.getClosedAt(),
                 reviewer && revocable(claim), disputeOutcome, reviewer && !claim.isOffice() && "PENDING".equals(claim.getStatus())
-                        ? claims.lastWrongRecipientConclusion(id) : null);
+                        ? claims.lastWrongRecipientConclusion(id) : null, officeTransferPending);
     }
 
     @Transactional
@@ -288,6 +292,7 @@ public class ClaimService {
             throw new AppException(ErrorCode.CLAIM_STATE_INVALID, "Tranh chấp đã bị bác. Hồ sơ này không còn được xét duyệt.");
         }
         if (!routing.matches(claim, Set.of("OPEN")) || !"PENDING".equals(claim.getStatus())) throw stateChanged();
+        if (claims.hasPendingOfficeTransfer(post.getId())) throw new AppException(ErrorCode.CLAIM_STATE_INVALID, OFFICE_TRANSFER_PENDING);
         if (approved) {
             if ((request.reason() == null || request.reason().isBlank()) && claims.lastWrongRecipientConclusion(id) != null)
                 throw new AppException(ErrorCode.CLAIM_INPUT_INVALID, "Hãy ghi căn cứ mới để chấp thuận lại người từng được xác minh là duyệt nhầm.");
